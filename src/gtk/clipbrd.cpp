@@ -38,6 +38,563 @@
 
 typedef wxScopedArray<wxDataFormat> wxDataFormatArray;
 
+#ifdef __WXGTK4__
+
+// ============================================================================
+// GTK4: GdkClipboard
+// ============================================================================
+//
+// GTK4 removed the X11 selection protocol wholesale -- gtk_selection_*, the
+// invisible owner widget, "selection_get"/"selection_received" and GdkAtom
+// targets are all gone. A clipboard is a GdkClipboard which owns a
+// GdkContentProvider, and reading it is asynchronous.
+//
+// wxClipboard's API is synchronous, so GetData() bridges the two with a nested
+// main loop, the same way modal dialogs and popup menus do elsewhere in this
+// port. The critical detail -- see docs/gtk/probes/gtk4-clipboard.c -- is that
+// the whole read, including draining the GInputStream, must stay asynchronous
+// and be pumped by that one loop. When the clipboard is locally owned the
+// stream's writer is our own content provider, running on the same main
+// context, so a blocking g_output_stream_splice() deadlocks against it and no
+// watchdog can recover: the loop is stuck inside the read callback.
+
+static const wxString TRACE_CLIPBOARD = wxT("clipboard");
+
+// Defined in dataobj.cpp: the alternative spelling of a text format, as the
+// two in use ("UTF8_STRING"/"text/plain;charset=utf-8" and "STRING"/
+// "text/plain") are interchangeable and which one is offered is up to the
+// other side.
+extern wxDataFormat::NativeFormat
+wxGTKGetAltWaylandFormat(wxDataFormat::NativeFormat format);
+
+namespace
+{
+
+// Collect the MIME types a data object handles in the given direction: Get
+// for the formats it can provide when we put it on the clipboard, Set for the
+// ones it can accept when we fill it from the clipboard. These are not the
+// same list and using the wrong one silently finds nothing.
+void GetDataObjectFormats(wxDataObject* data,
+                          wxDataObject::Direction dir,
+                          wxVector<wxDataFormat>& formats)
+{
+    const size_t count = data->GetFormatCount(dir);
+    if ( !count )
+        return;
+
+    wxDataFormatArray all(new wxDataFormat[count]);
+    data->GetAllFormats(all.get(), dir);
+
+    for ( size_t i = 0; i < count; i++ )
+        formats.push_back(all[i]);
+}
+
+// How long a read may take before it is given up on. The other side is
+// another application, which may be hung or may never answer at all; while we
+// wait, nothing else in this one can be used. Generous, as a large image from
+// a slow application is a legitimate reason to take a while.
+const guint CLIPBOARD_READ_TIMEOUT_MS = 5000;
+
+// State shared with the async callbacks of one read.
+//
+// Allocated on the heap because it can outlive ReadFormatSync(): when a read
+// times out, the operation in progress is cancelled, but not every stream
+// honours that promptly -- GDK's in-process pipe, used when the clipboard is
+// our own, ignores it entirely -- so ReadFormatSync() returns without waiting
+// for the callbacks, and the last of them frees this instead.
+struct ClipboardRead
+{
+    ~ClipboardRead()
+    {
+        g_main_loop_unref(loop);
+        g_object_unref(cancellable);
+        if ( out )
+            g_object_unref(out);
+        if ( bytes )
+            g_bytes_unref(bytes);
+    }
+
+    GMainLoop* loop = g_main_loop_new(nullptr, FALSE);
+    GCancellable* cancellable = g_cancellable_new();
+    GOutputStream* out = nullptr;
+    GBytes* bytes = nullptr;
+
+    // Set by whichever callback ends the read.
+    bool finished = false;
+
+    // Set by ReadFormatSync() when it gave up waiting.
+    bool abandoned = false;
+};
+
+// Called exactly once per read, by the callback that ends it.
+void FinishRead(ClipboardRead* read, GBytes* bytes)
+{
+    if ( read->abandoned )
+    {
+        if ( bytes )
+            g_bytes_unref(bytes);
+        delete read;
+        return;
+    }
+
+    read->bytes = bytes;
+    read->finished = true;
+    g_main_loop_quit(read->loop);
+}
+
+extern "C" {
+
+void wx_clipboard_spliced(GObject* src, GAsyncResult* res, gpointer user_data)
+{
+    ClipboardRead* const read = static_cast<ClipboardRead*>(user_data);
+
+    GBytes* bytes = nullptr;
+    if ( g_output_stream_splice_finish(G_OUTPUT_STREAM(src), res, nullptr) >= 0 )
+    {
+        bytes = g_memory_output_stream_steal_as_bytes(
+                    G_MEMORY_OUTPUT_STREAM(src));
+    }
+
+    FinishRead(read, bytes);
+}
+
+void wx_clipboard_read_done(GObject* src, GAsyncResult* res, gpointer user_data)
+{
+    ClipboardRead* const read = static_cast<ClipboardRead*>(user_data);
+
+    GError* error = nullptr;
+    GInputStream* const stream =
+        gdk_clipboard_read_finish(GDK_CLIPBOARD(src), res, nullptr, &error);
+
+    if ( !stream )
+    {
+        if ( error )
+        {
+            wxLogTrace(TRACE_CLIPBOARD, "clipboard read failed: %s",
+                       error->message);
+            g_error_free(error);
+        }
+
+        FinishRead(read, nullptr);
+        return;
+    }
+
+    // Asynchronously, deliberately: see the comment at the top of this block.
+    read->out = g_memory_output_stream_new_resizable();
+    g_output_stream_splice_async(read->out, stream,
+                                 GOutputStreamSpliceFlags(
+                                    G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE |
+                                    G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET),
+                                 G_PRIORITY_DEFAULT, read->cancellable,
+                                 wx_clipboard_spliced, read);
+    g_object_unref(stream);
+}
+
+gboolean wx_clipboard_read_timeout(gpointer user_data)
+{
+    ClipboardRead* const read = static_cast<ClipboardRead*>(user_data);
+
+    wxLogTrace(TRACE_CLIPBOARD, "clipboard read timed out");
+    g_cancellable_cancel(read->cancellable);
+    g_main_loop_quit(read->loop);
+
+    return G_SOURCE_REMOVE;
+}
+
+} // extern "C"
+
+// Read one format off the clipboard, blocking until it is available. Returns
+// null if the clipboard doesn't have it, if reading it failed, or if the other
+// side did not deliver it within CLIPBOARD_READ_TIMEOUT_MS.
+GBytes* ReadFormatSync(GdkClipboard* clipboard, const char* mime)
+{
+    const char* mimes[2] = { mime, nullptr };
+
+    ClipboardRead* const read = new ClipboardRead;
+
+    // The loop below runs every source on the main context, not only the
+    // clipboard's: GTK 4 offers no way to dispatch some events and hold back
+    // others, which is also why wxYield() under GTK 4 cannot. Disabling the
+    // windows would hold back the user's input, but it changes the state of
+    // the very control a Paste() is reading for, so this waits like a yield.
+
+    gdk_clipboard_read_async(clipboard, mimes, G_PRIORITY_DEFAULT,
+                             read->cancellable, wx_clipboard_read_done, read);
+
+    const guint timeoutId = g_timeout_add(CLIPBOARD_READ_TIMEOUT_MS,
+                                          wx_clipboard_read_timeout, read);
+
+    // Left either by the callback ending the read or by the timeout.
+    g_main_loop_run(read->loop);
+
+    if ( !read->finished )
+    {
+        // The timeout has fired and removed itself; the callbacks still to
+        // come free the state.
+        read->abandoned = true;
+        return nullptr;
+    }
+
+    if ( !g_cancellable_is_cancelled(read->cancellable) )
+        g_source_remove(timeoutId);
+
+    GBytes* const bytes = read->bytes;
+    read->bytes = nullptr;
+    delete read;
+
+    return bytes;
+}
+
+} // anonymous namespace
+
+wxClipboard::wxClipboard()
+{
+    m_open = false;
+    m_receivedData = nullptr;
+    m_formatSupported = false;
+}
+
+wxClipboard::~wxClipboard()
+{
+    // Unlike Clear(), this cannot be deferred: there will be no more main loop
+    // to defer it to.
+    for ( int kind = Primary; kind <= Clipboard; kind++ )
+    {
+        GTKCancelRelease(Kind(kind));
+        GTKDoRelease(Kind(kind));
+    }
+}
+
+// ----------------------------------------------------------------------------
+// wxClipboard helper functions
+// ----------------------------------------------------------------------------
+
+GdkClipboard* wxClipboard::GTKGetClipboard() const
+{
+    GdkDisplay* const display = gdk_display_get_default();
+    if ( !display )
+        return nullptr;
+
+    return m_usePrimary ? gdk_display_get_primary_clipboard(display)
+                        : gdk_display_get_clipboard(display);
+}
+
+void wxClipboard::GTKClearData(Kind kind)
+{
+    Data(kind).reset();
+}
+
+GdkContentProvider* wxClipboard::GTKMakeContentProvider()
+{
+    wxDataObject* const data = Data().get();
+    if ( !data )
+        return nullptr;
+
+    wxVector<wxDataFormat> formats;
+    GetDataObjectFormats(data, wxDataObject::Get, formats);
+    if ( formats.empty() )
+        return nullptr;
+
+    // Note that the data is serialised here rather than when the clipboard is
+    // actually read. GTK3 offered it lazily, through a "selection_get"
+    // callback; GTK4's equivalent would mean subclassing GdkContentProvider,
+    // and this way the bytes cannot go stale under a data object the
+    // application mutates or destroys after copying.
+    wxVector<GdkContentProvider*> providers;
+    for ( size_t i = 0; i < formats.size(); i++ )
+    {
+        const wxDataFormat& format = formats[i];
+
+        const size_t size = data->GetDataSize(format);
+        if ( !size )
+            continue;
+
+        wxCharBuffer buf(size);
+        if ( !data->GetDataHere(format, buf.data()) )
+            continue;
+
+        GBytes* const bytes = g_bytes_new(buf.data(), size);
+        providers.push_back(
+            gdk_content_provider_new_for_bytes(format.GetFormatId(), bytes));
+        g_bytes_unref(bytes);
+    }
+
+    if ( providers.empty() )
+        return nullptr;
+
+    if ( providers.size() == 1 )
+        return providers[0];
+
+    // gdk_content_provider_new_union() takes ownership of the providers it is
+    // given, so they must not be unreffed here.
+    return gdk_content_provider_new_union(&providers[0], providers.size());
+}
+
+bool wxClipboard::DoIsSupported(const wxDataFormat& format)
+{
+    wxCHECK_MSG( format, false, wxT("invalid clipboard format") );
+
+    GdkClipboard* const clipboard = GTKGetClipboard();
+    if ( !clipboard )
+        return false;
+
+    GdkContentFormats* const formats = gdk_clipboard_get_formats(clipboard);
+    if ( !formats )
+        return false;
+
+    if ( gdk_content_formats_contain_mime_type(formats, format.GetFormatId()) )
+        return true;
+
+    // Text has two spellings and which one is offered depends on the other
+    // side, so accept either, as the GTK3 code did.
+    const wxDataFormat::NativeFormat alt =
+        wxGTKGetAltWaylandFormat(format.GetFormatId());
+
+    return alt && gdk_content_formats_contain_mime_type(formats, alt);
+}
+
+// ----------------------------------------------------------------------------
+// wxClipboard public API implementation
+// ----------------------------------------------------------------------------
+
+extern "C" {
+
+static gboolean wx_clipboard_release_primary(gpointer user_data)
+{
+    static_cast<wxClipboard*>(user_data)->GTKDoRelease(wxClipboard::Primary);
+
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean wx_clipboard_release_clipboard(gpointer user_data)
+{
+    static_cast<wxClipboard*>(user_data)->GTKDoRelease(wxClipboard::Clipboard);
+
+    return G_SOURCE_REMOVE;
+}
+
+} // extern "C"
+
+void wxClipboard::GTKDoRelease(Kind kind)
+{
+    m_idRelease[kind] = 0;
+
+    GdkDisplay* const display = gdk_display_get_default();
+    if ( !display )
+        return;
+
+    GdkClipboard* const clipboard =
+        kind == Primary ? gdk_display_get_primary_clipboard(display)
+                        : gdk_display_get_clipboard(display);
+
+    gdk_clipboard_set_content(clipboard, nullptr);
+}
+
+void wxClipboard::GTKCancelRelease(Kind kind)
+{
+    if ( m_idRelease[kind] )
+    {
+        g_source_remove(m_idRelease[kind]);
+        m_idRelease[kind] = 0;
+    }
+}
+
+void wxClipboard::Clear()
+{
+    // The obvious thing to do here is to give up ownership at once, with
+    // gdk_clipboard_set_content(clipboard, nullptr). It cannot be done,
+    // because applications routinely clear the clipboard immediately before
+    // putting something new on it -- SetData() is documented as replacing the
+    // contents, and callers make that explicit -- and under GTK4/X11 giving up
+    // ownership and claiming it again without returning to the main loop in
+    // between loses the new contents entirely: the SelectionClear caused by
+    // the release is acted on after the claim, and takes what was just set
+    // with it. Measured on GTK 4.14.5, and reproducible with no wx involved at
+    // all: see docs/gtk/probes/gtk4-clipboard-reclaim.c, where that sequence
+    // fails ten times out of ten while every other one is reliable.
+    //
+    // So the release waits for the main loop, and AddData() cancels it if a
+    // new claim comes first. What wx itself reports is cleared immediately
+    // either way; only the moment the X selection is given up moves.
+    Data().reset();
+
+    m_formatSupported = false;
+
+    const Kind kind = m_usePrimary ? Primary : Clipboard;
+    if ( !m_idRelease[kind] )
+    {
+        m_idRelease[kind] = g_idle_add(kind == Primary
+                                          ? wx_clipboard_release_primary
+                                          : wx_clipboard_release_clipboard,
+                                       this);
+    }
+}
+
+bool wxClipboard::Flush()
+{
+    // There is no equivalent under GTK4: gtk_clipboard_store() is gone and
+    // whether the contents outlive the application is entirely up to the
+    // clipboard manager, which an application cannot ask to persist them.
+    return false;
+}
+
+bool wxClipboard::Open()
+{
+    wxCHECK_MSG( !m_open, false, wxT("clipboard already open") );
+
+    m_open = true;
+
+    return true;
+}
+
+bool wxClipboard::SetData( wxDataObject *data )
+{
+    wxCHECK_MSG( m_open, false, wxT("clipboard not open") );
+    wxCHECK_MSG( data, false, wxT("data is invalid") );
+
+    return AddData( data );
+}
+
+bool wxClipboard::AddData( wxDataObject *data )
+{
+    wxCHECK_MSG( m_open, false, wxT("clipboard not open") );
+    wxCHECK_MSG( data, false, wxT("data is invalid") );
+
+    // we can only store one wxDataObject so clear the old one
+    Data().reset(data);
+
+    // Claiming the clipboard supersedes any release Clear() left pending, and
+    // must, or it would undo this one.
+    GTKCancelRelease(m_usePrimary ? Primary : Clipboard);
+
+    GdkClipboard* const clipboard = GTKGetClipboard();
+    if ( !clipboard )
+        return false;
+
+    GdkContentProvider* const provider = GTKMakeContentProvider();
+    if ( !provider )
+        return false;
+
+    const bool ok = gdk_clipboard_set_content(clipboard, provider) != 0;
+    g_object_unref(provider);
+
+    return ok;
+}
+
+void wxClipboard::Close()
+{
+    wxCHECK_RET( m_open, wxT("clipboard not open") );
+
+    m_open = false;
+}
+
+bool wxClipboard::IsOpened() const
+{
+    return m_open;
+}
+
+bool wxClipboard::IsSupported( const wxDataFormat& format )
+{
+    return DoIsSupported(format);
+}
+
+bool wxClipboard::IsSupportedAsync( wxEvtHandler *sink )
+{
+    if ( m_sink )
+        return false;  // currently busy, come back later
+
+    wxCHECK_MSG( sink, false, wxT("no sink given") );
+
+    GdkClipboard* const clipboard = GTKGetClipboard();
+    if ( !clipboard )
+        return false;
+
+    // Unlike GTK3, where this meant a round trip through the X server for the
+    // TARGETS atom, GTK4 already knows what the clipboard holds, so the answer
+    // can be built right away. The event is still queued rather than sent
+    // directly to keep the asynchronous contract this function documents.
+    wxClipboardEvent* const event = new wxClipboardEvent(wxEVT_CLIPBOARD_CHANGED);
+    event->SetEventObject( this );
+
+    if ( GdkContentFormats* const formats = gdk_clipboard_get_formats(clipboard) )
+    {
+        gsize n = 0;
+        const char* const* const mimes =
+            gdk_content_formats_get_mime_types(formats, &n);
+
+        for ( gsize i = 0; i < n; i++ )
+        {
+            const wxDataFormat format(mimes[i]);
+
+            wxLogTrace(TRACE_CLIPBOARD, wxT("\t%s"), format.GetId());
+
+            event->AddFormat( format );
+        }
+    }
+
+    sink->QueueEvent( event );
+
+    return true;
+}
+
+bool wxClipboard::GetData( wxDataObject& data )
+{
+    wxCHECK_MSG( m_open, false, wxT("clipboard not open") );
+
+    GdkClipboard* const clipboard = GTKGetClipboard();
+    if ( !clipboard )
+        return false;
+
+    wxVector<wxDataFormat> formats;
+    GetDataObjectFormats(&data, wxDataObject::Set, formats);
+
+    for ( size_t i = 0; i < formats.size(); i++ )
+    {
+        const wxDataFormat& format = formats[i];
+
+        if ( !DoIsSupported(format) )
+            continue;
+
+        // The other side may be offering the alternative spelling of a text
+        // format rather than the one we asked for.
+        wxDataFormat::NativeFormat mime = format.GetFormatId();
+        GdkContentFormats* const avail = gdk_clipboard_get_formats(clipboard);
+        if ( !gdk_content_formats_contain_mime_type(avail, mime) )
+        {
+            const wxDataFormat::NativeFormat alt =
+                wxGTKGetAltWaylandFormat(mime);
+            if ( alt && gdk_content_formats_contain_mime_type(avail, alt) )
+                mime = alt;
+        }
+
+        wxLogTrace(TRACE_CLIPBOARD, wxT("Requesting format %s"),
+                   format.GetId());
+
+        GBytes* const bytes = ReadFormatSync(clipboard, mime);
+        if ( !bytes )
+            continue;
+
+        gsize size = 0;
+        gconstpointer const ptr = g_bytes_get_data(bytes, &size);
+
+        const bool ok = data.SetData(format, size, ptr);
+
+        g_bytes_unref(bytes);
+
+        if ( ok )
+            return true;
+
+        wxLogTrace(TRACE_CLIPBOARD,
+                   wxT("Failed to set data in the requested format"));
+    }
+
+    wxLogTrace(TRACE_CLIPBOARD, wxT("GetData(): format not found"));
+
+    return false;
+}
+
+#else // !__WXGTK4__
+
 // ----------------------------------------------------------------------------
 // data
 // ----------------------------------------------------------------------------
@@ -439,8 +996,6 @@ async_targets_selection_received( GtkWidget *WXUNUSED(widget),
 // ----------------------------------------------------------------------------
 // wxClipboard ctor/dtor
 // ----------------------------------------------------------------------------
-
-wxIMPLEMENT_DYNAMIC_CLASS(wxClipboard,wxObject);
 
 wxClipboard::wxClipboard()
 {
@@ -857,5 +1412,10 @@ wxDataObject* wxClipboard::GTKGetDataObject( GdkAtom atom )
         return nullptr;
     }
 }
+
+#endif // __WXGTK4__/!__WXGTK4__
+
+// Needed by both implementations above, so kept outside of them.
+wxIMPLEMENT_DYNAMIC_CLASS(wxClipboard,wxObject);
 
 #endif // wxUSE_CLIPBOARD
