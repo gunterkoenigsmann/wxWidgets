@@ -113,7 +113,11 @@ void wxCollapsiblePane::AddChildGTK(wxWindowGTK* child)
     // it has been called only once (and in any case we would get a warning
     // from the following call as GtkExpander is a GtkBin and can contain only
     // a single child!).
+#ifdef __WXGTK4__
+    gtk_expander_set_child(GTK_EXPANDER(m_widget), child->m_widget);
+#else
     gtk_container_add(GTK_CONTAINER(m_widget), child->m_widget);
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -174,6 +178,20 @@ bool wxCollapsiblePane::Create(wxWindow *parent,
     return true;
 }
 
+// The gap between the expander's label and its child.
+static int GetExpanderSpacing(GtkWidget* expander)
+{
+#ifdef __WXGTK4__
+    // GtkExpander has no spacing property under GTK4, the gap between the
+    // expander label and its child is a matter of CSS there and can't be
+    // queried, so just don't account for it.
+    wxUnusedVar(expander);
+    return 0;
+#else
+    return gtk_expander_get_spacing(GTK_EXPANDER(expander));
+#endif
+}
+
 wxSize wxCollapsiblePane::DoGetBestSize() const
 {
     wxASSERT_MSG( m_widget, wxT("DoGetBestSize called before creation") );
@@ -184,7 +202,7 @@ wxSize wxCollapsiblePane::DoGetBestSize() const
     {
         const wxSize panesz = m_pPane->GetBestSize();
         sz.x = wxMax(sz.x, panesz.x);
-        sz.y += gtk_expander_get_spacing(GTK_EXPANDER(m_widget)) + panesz.y;
+        sz.y += GetExpanderSpacing(m_widget) + panesz.y;
     }
 
     return sz;
@@ -261,7 +279,7 @@ wxSize wxCollapsiblePane::GetMinSizeFromKnownDirection(int direction, int size,
     // this width instead of the one from the last layout
     wxSize best = m_szCollapsed;
     best.x = wxMax(best.x, paneMin.x);
-    best.y += gtk_expander_get_spacing(GTK_EXPANDER(m_widget)) + paneMin.y;
+    best.y += GetExpanderSpacing(m_widget) + paneMin.y;
 
     // and then the same as in GetBestSize()
     best.IncTo(GetMinSize());
@@ -275,6 +293,7 @@ wxSize wxCollapsiblePane::GetMinSizeFromKnownDirection(int direction, int size,
     return GetEffectiveMinSize();
 }
 
+#ifndef __WXGTK4__
 GdkWindow *wxCollapsiblePane::GTKGetWindow(wxArrayGdkWindows& windows) const
 {
     GtkWidget *label = gtk_expander_get_label_widget( GTK_EXPANDER(m_widget) );
@@ -283,6 +302,7 @@ GdkWindow *wxCollapsiblePane::GTKGetWindow(wxArrayGdkWindows& windows) const
 
     return nullptr;
 }
+#endif // !__WXGTK4__
 
 #endif // wxUSE_COLLPANE && !defined(__WXUNIVERSAL__)
 
