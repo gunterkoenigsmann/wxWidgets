@@ -90,6 +90,10 @@ inline bool GetEventPosition(GdkEvent* gdk_event,
 // already relative to the widget they're attached to, so those are passed in
 // here rather than extracted from the event: that is both more accurate and
 // avoids the surface-to-widget translation entirely.
+// The border between the widget a window's events are connected to and its
+// client area, all zero for a window without one.
+GtkBorder wxGTKGetClientBorder(const wxWindowGTK* win);
+
 inline void InitMouseEvent(wxWindowGTK *win,
                            wxMouseEvent& event,
                            GdkEvent *gdk_event,
@@ -114,9 +118,12 @@ inline void InitMouseEvent(wxWindowGTK *win,
     event.m_aux1Down = (state & GDK_BUTTON4_MASK) != 0;
     event.m_aux2Down = (state & GDK_BUTTON5_MASK) != 0;
 
+    // GTK+ 3 delivered these relative to a GdkWindow already inset by the
+    // border; GTK4 delivers them relative to the whole widget.
+    const GtkBorder border = wxGTKGetClientBorder(win);
     const wxPoint pt = win->GetClientAreaOrigin();
-    event.m_x = wxRound(x) - pt.x;
-    event.m_y = wxRound(y) - pt.y;
+    event.m_x = wxRound(x) - pt.x - border.left;
+    event.m_y = wxRound(y) - pt.y - border.top;
 
     // Note that the GTK+ 3 version has an extra correction here for no-window
     // widgets owning a GdkWindow covering part of their area. That can't
@@ -124,11 +131,10 @@ inline void InitMouseEvent(wxWindowGTK *win,
 
     if (win->GetLayoutDirection() == wxLayout_RightToLeft)
     {
-        // origin in the upper right corner
+        // origin in the upper right corner of the client area
         GtkAllocation a;
         gtk_widget_get_allocation(win->m_wxwindow ? win->m_wxwindow : win->m_widget, &a);
-        int window_width = a.width;
-        event.m_x = window_width - event.m_x;
+        event.m_x = a.width - border.left - border.right - event.m_x;
     }
 
     event.SetEventObject( win );

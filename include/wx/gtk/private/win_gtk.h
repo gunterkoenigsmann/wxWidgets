@@ -46,6 +46,9 @@ struct WXDLLIMPEXP_CORE wxPizza
     void snapshot_content(wxWindow* win, GtkSnapshot* snapshot,
                           int width, int height);
     void paint(wxWindow* win, cairo_t* cr, int width, int height);
+    // Sends win its paint events, in its client coordinates, and draws its
+    // border around them. width and height are this widget's whole size.
+    void send_paint_events(wxWindow* win, cairo_t* cr, int width, int height);
     void drop_retained();
 #endif
     void get_border(GtkBorder& border);
