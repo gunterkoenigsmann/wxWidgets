@@ -230,7 +230,7 @@ const wxDataFormat wxFormatInvalid;
          wxTextDataObject, wxBitmapDataObject, wxCustomDataObject,
          wxDropTarget, wxDropSource, wxTextDropTarget, wxFileDropTarget
 */
-class wxDataObject
+class wxDataObject : public wxObject
 {
 public:
     enum Direction
@@ -692,6 +692,13 @@ public:
 
     /**
         Returns the URL stored by this object, as a string.
+
+        Note that under wxGTK, if the data was received in "text/uri-list"
+        format, which allows specifying multiple URLs, the returned string
+        may contain several URLs separated by line breaks (normally CR LF,
+        but some applications use just LF). Comment lines are removed from
+        it since wxWidgets 3.3.5, but the URLs themselves are returned as is,
+        i.e. without decoding their percent-encoded characters.
     */
     wxString GetURL() const;
 
@@ -894,7 +901,11 @@ public:
     source only when OpenStream() or one of the save functions is called, and
     this must be done while handling the drop, i.e. from wxDropTarget::OnData(),
     or immediately after calling wxClipboard::GetData(), as the source may not
-    provide it any longer later.
+    provide it any longer later. When using drag and drop, the data source is
+    released by wxDropTarget when the drop operation ends, but when pasting
+    from the clipboard, this object keeps a reference to the data source until
+    it is destroyed or receives new data, so it shouldn't be kept around longer
+    than necessary.
 
     @onlyfor{wxmsw}
 

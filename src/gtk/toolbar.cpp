@@ -31,61 +31,6 @@
 extern bool       g_blockEventsOnDrag;
 
 // ----------------------------------------------------------------------------
-// wxToolBarTool
-// ----------------------------------------------------------------------------
-
-class wxToolBarTool : public wxToolBarToolBase
-{
-public:
-    wxToolBarTool(wxToolBar *tbar,
-                  int id,
-                  const wxString& label,
-                  const wxBitmapBundle& bitmap1,
-                  const wxBitmapBundle& bitmap2,
-                  wxItemKind kind,
-                  wxObject *clientData,
-                  const wxString& shortHelpString,
-                  const wxString& longHelpString)
-        : wxToolBarToolBase(tbar, id, label, bitmap1, bitmap2, kind,
-                            clientData, shortHelpString, longHelpString)
-    {
-        m_item = nullptr;
-#ifdef __WXGTK4__
-        m_button = nullptr;
-        m_image = nullptr;
-#endif
-    }
-
-    wxToolBarTool(wxToolBar *tbar, wxControl *control, const wxString& label)
-        : wxToolBarToolBase(tbar, control, label)
-    {
-        m_item = nullptr;
-#ifdef __WXGTK4__
-        m_button = nullptr;
-        m_image = nullptr;
-#endif
-    }
-
-    void SetImage();
-    void CreateDropDown();
-    void ShowDropdown(GtkToggleButton* button);
-    virtual void SetLabel(const wxString& label) override;
-
-#ifdef __WXGTK4__
-    // GTK4 removed the entire GtkToolItem family, so a tool is assembled from
-    // ordinary widgets: m_item is what sits in the toolbar box (a button, a
-    // separator, a control's widget, or the box wrapping a dropdown button and
-    // its arrow), m_button is the button proper, and m_image is the GtkImage
-    // inside it, if the tool shows one.
-    GtkWidget* m_item;
-    GtkWidget* m_button;
-    GtkWidget* m_image;
-#else
-    GtkToolItem* m_item;
-#endif
-};
-
-// ----------------------------------------------------------------------------
 // wxWin macros
 // ----------------------------------------------------------------------------
 
@@ -358,6 +303,49 @@ wxBitmap BitmapProvider::Get(int scale) const
 
 #endif // !__WXGTK4__
 
+static void ShowDropdown(wxToolBarTool* tool, GtkToggleButton* button)
+{
+    wxToolBarBase* toolbar = tool->GetToolBar();
+    wxCommandEvent event(wxEVT_TOOL_DROPDOWN, tool->GetId());
+    if (!toolbar->HandleWindowEvent(event))
+    {
+        wxMenu* menu = tool->GetDropdownMenu();
+        if (menu)
+        {
+#ifdef __WXGTK4__
+            // gtk_widget_get_allocation() is deprecated and its x/y are always
+            // zero under GTK4 anyway: the position relative to the toolbar has
+            // to be computed explicitly.
+            graphene_point_t origin = GRAPHENE_POINT_INIT(0, 0);
+            graphene_point_t pt;
+            if (!gtk_widget_compute_point(GTK_WIDGET(button),
+                                          toolbar->m_widget, &origin, &pt))
+            {
+                pt.x = 0;
+                pt.y = 0;
+            }
+
+            int x = int(pt.x);
+            int y = int(pt.y);
+            if (toolbar->HasFlag(wxTB_LEFT | wxTB_RIGHT))
+                x += gtk_widget_get_width(GTK_WIDGET(button));
+            else
+                y += gtk_widget_get_height(GTK_WIDGET(button));
+#else
+            GtkAllocation alloc;
+            gtk_widget_get_allocation(GTK_WIDGET(button), &alloc);
+            int x = alloc.x;
+            int y = alloc.y;
+            if (toolbar->HasFlag(wxTB_LEFT | wxTB_RIGHT))
+                x += alloc.width;
+            else
+                y += alloc.height;
+#endif
+            toolbar->PopupMenu(menu, x, y);
+        }
+    }
+}
+
 //-----------------------------------------------------------------------------
 // "toggled" from dropdown menu button
 //-----------------------------------------------------------------------------
@@ -367,7 +355,7 @@ static void arrow_toggled(GtkToggleButton* button, wxToolBarTool* tool)
 {
     if (gtk_toggle_button_get_active(button))
     {
-        tool->ShowDropdown(button);
+        ShowDropdown(tool, button);
         gtk_toggle_button_set_active(button, false);
     }
 }
@@ -386,7 +374,7 @@ arrow_button_press_event(GtkToggleButton* button, GdkEventButton* event, wxToolB
     {
         g_signal_handlers_block_by_func(button, (void*)arrow_toggled, tool);
         gtk_toggle_button_set_active(button, true);
-        tool->ShowDropdown(button);
+        ShowDropdown(tool, button);
         gtk_toggle_button_set_active(button, false);
         g_signal_handlers_unblock_by_func(button, (void*)arrow_toggled, tool);
         return true;
@@ -426,6 +414,8 @@ void wxToolBar::AddChildGTK(wxWindowGTK* child)
 // ----------------------------------------------------------------------------
 // wxToolBarTool
 // ----------------------------------------------------------------------------
+
+wxIMPLEMENT_CLASS(wxToolBarTool, wxToolBarToolBase);
 
 void wxToolBarTool::SetImage()
 {
@@ -559,49 +549,6 @@ void wxToolBarTool::CreateDropDown()
     g_signal_connect(arrow_button, "button_press_event",
         G_CALLBACK(arrow_button_press_event), this);
 #endif // __WXGTK4__/!__WXGTK4__
-}
-
-void wxToolBarTool::ShowDropdown(GtkToggleButton* button)
-{
-    wxToolBarBase* toolbar = GetToolBar();
-    wxCommandEvent event(wxEVT_TOOL_DROPDOWN, GetId());
-    if (!toolbar->HandleWindowEvent(event))
-    {
-        wxMenu* menu = GetDropdownMenu();
-        if (menu)
-        {
-#ifdef __WXGTK4__
-            // gtk_widget_get_allocation() is deprecated and its x/y are always
-            // zero under GTK4 anyway: the position relative to the toolbar has
-            // to be computed explicitly.
-            graphene_point_t origin = GRAPHENE_POINT_INIT(0, 0);
-            graphene_point_t pt;
-            if (!gtk_widget_compute_point(GTK_WIDGET(button),
-                                          toolbar->m_widget, &origin, &pt))
-            {
-                pt.x = 0;
-                pt.y = 0;
-            }
-
-            int x = int(pt.x);
-            int y = int(pt.y);
-            if (toolbar->HasFlag(wxTB_LEFT | wxTB_RIGHT))
-                x += gtk_widget_get_width(GTK_WIDGET(button));
-            else
-                y += gtk_widget_get_height(GTK_WIDGET(button));
-#else
-            GtkAllocation alloc;
-            gtk_widget_get_allocation(GTK_WIDGET(button), &alloc);
-            int x = alloc.x;
-            int y = alloc.y;
-            if (toolbar->HasFlag(wxTB_LEFT | wxTB_RIGHT))
-                x += alloc.width;
-            else
-                y += alloc.height;
-#endif
-            toolbar->PopupMenu(menu, x, y);
-        }
-    }
 }
 
 void wxToolBarTool::SetLabel(const wxString& label)

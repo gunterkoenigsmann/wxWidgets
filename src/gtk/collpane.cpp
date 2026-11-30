@@ -178,6 +178,20 @@ bool wxCollapsiblePane::Create(wxWindow *parent,
     return true;
 }
 
+// The gap between the expander's label and its child.
+static int GetExpanderSpacing(GtkWidget* expander)
+{
+#ifdef __WXGTK4__
+    // GtkExpander has no spacing property under GTK4, the gap between the
+    // expander label and its child is a matter of CSS there and can't be
+    // queried, so just don't account for it.
+    wxUnusedVar(expander);
+    return 0;
+#else
+    return gtk_expander_get_spacing(GTK_EXPANDER(expander));
+#endif
+}
+
 wxSize wxCollapsiblePane::DoGetBestSize() const
 {
     wxASSERT_MSG( m_widget, wxT("DoGetBestSize called before creation") );
@@ -188,14 +202,7 @@ wxSize wxCollapsiblePane::DoGetBestSize() const
     {
         const wxSize panesz = m_pPane->GetBestSize();
         sz.x = wxMax(sz.x, panesz.x);
-#ifdef __WXGTK4__
-        // GtkExpander has no spacing property under GTK4, the gap between the
-        // expander label and its child is a matter of CSS there and can't be
-        // queried, so just don't account for it.
-        sz.y += panesz.y;
-#else
-        sz.y += gtk_expander_get_spacing(GTK_EXPANDER(m_widget)) + panesz.y;
-#endif
+        sz.y += GetExpanderSpacing(m_widget) + panesz.y;
     }
 
     return sz;
@@ -249,6 +256,42 @@ void wxCollapsiblePane::OnSize(wxSizeEvent &ev)
     m_pPane->Layout();
 }
 
+wxSize wxCollapsiblePane::GetMinSizeFromKnownDirection(int direction, int size,
+                                                       int availableOtherDir)
+{
+    wxSizer* const sizer = m_pPane ? m_pPane->GetSizer() : nullptr;
+
+    // OnSize() gives the pane our full width, so only this direction helps
+    if ( !IsExpanded() || !sizer || direction != wxHORIZONTAL || size <= 0 )
+        return wxDefaultSize;
+
+    wxSize paneMin = sizer->CalcMinSizeFromKnownDirection(direction, size,
+                                                          availableOtherDir);
+    if ( paneMin == wxDefaultSize )
+        return wxDefaultSize;
+
+    // the pane has no border, so its window size is the same as the client
+    // one, but take its min size into account, as m_pPane->GetBestSize() used
+    // by DoGetBestSize() would do
+    paneMin.IncTo(m_pPane->GetMinSize());
+
+    // the same calculation as in DoGetBestSize(), but with the pane size for
+    // this width instead of the one from the last layout
+    wxSize best = m_szCollapsed;
+    best.x = wxMax(best.x, paneMin.x);
+    best.y += GetExpanderSpacing(m_widget) + paneMin.y;
+
+    // and then the same as in GetBestSize()
+    best.IncTo(GetMinSize());
+    best.DecToIfSpecified(GetMaxSize());
+
+    // Cache the best size for this width, as otherwise the sizers calling
+    // CalcMin() after InformFirstDirection(), as wxBoxSizer does, would reset
+    // the min size we return to the best size from the previous layout.
+    CacheBestSize(best);
+
+    return GetEffectiveMinSize();
+}
 
 #ifndef __WXGTK4__
 GdkWindow *wxCollapsiblePane::GTKGetWindow(wxArrayGdkWindows& windows) const
