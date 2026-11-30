@@ -24,8 +24,17 @@ Instructions:
    reports: `for l in $old/*.abi; do abidiff $l -new $new/$(basename $l); done`.
 1. If everything is good, update the ABI files in `$old` with the `$new` ones.
 
-See also `build/elfabi/check_all.sh` which checks the ABI of the newly built
-libraries and is simpler to use if there is no need to update the ABI files.
+Note that this is done automatically by `abi_check.yml` CI workflow, which
+builds the first stable release of the branch, generates its ABI descriptions
+using `build/elfabi/generate_all.sh` and checks the newly built libraries
+against them using `build/elfabi/check_all.sh`, so normally it's enough to
+check its results.
+
+Before the first stable release of the branch, set `wxABI_BASELINE` variable
+in the repository settings to the tag of the first release candidate to check
+for ABI changes during the release preparation. If the ABI is changed
+intentionally, update this variable to the commit making the change, and
+delete it after making the stable release.
 
 ### Checking under MSW systems.
 
@@ -62,7 +71,7 @@ update the README with the details of the changes first.
 
 Here is the list of the files, for reference:
 * Update `docs/readme.txt`: version needs to be changed, content updated.
-* Update `docs/release.md`: also version and reset SHA-1 sums to zeroes.
+* Update `docs/release.md`: also version and reset checksums to zeroes.
 * Update `docs/changes.txt`: update the date on the release line.
 * Update the date in the manual (`docs/doxygen/mainpages/manual.h`).
 * Update the release announcement post in `docs/publicity/announce.txt`.
@@ -80,9 +89,9 @@ Commit the changes and tag the release using your GPG key:
 
 Go to https://github.com/wxWidgets/wxWidgets/actions/workflows/make_release.yml
 and use the "Run workflow" button to manually run this workflow for the
-appropriate branch (either `master` or `3.2` currently). This will create a new
-draft release that can be found in the release list or you can see its exact
-URL in the output of the "Add Files to the Release" workflow step.
+appropriate branch. This will create a new draft release that can be found in
+the release list or you can see its exact URL in the output of the "Add Files
+to the Release" workflow step.
 
 On the release page, use the "Edit" button to manually move the checksums at
 the very end of the announcement text to their correct locations (i.e. replace
@@ -148,8 +157,8 @@ For major releases, submit the announcement to https://slashdot.org/submission
 
 ## Post-Release Steps
 
-* Update the SHA-1 sums in `docs/release.md` using the checksums from the release
-  announcement, then commit the changes.
+* Update the checksums in `docs/release.md` using the checksums from the
+  release announcement, then commit the changes.
 
 * Mark the milestone corresponding to the release as completed at
   https://github.com/wxWidgets/wxWidgets/milestones

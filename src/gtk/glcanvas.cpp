@@ -14,6 +14,10 @@
 
 #include "wx/glcanvas.h"
 
+#ifndef WX_PRECOMP
+    #include "wx/log.h"
+#endif
+
 #include "wx/gtk/private/wrapgdk.h"
 #include "wx/gtk/private/backend.h"
 
@@ -37,40 +41,6 @@ static gboolean draw(GtkWidget* widget, cairo_t* cr, wxGLCanvas* win)
 }
 }
 #endif // __WXGTK3__ && !__WXGTK4__
-
-#if defined(wxHAS_GLX) && !defined(__WXGTK4__)
-//-----------------------------------------------------------------------------
-// emission hook for "parent-set"
-//-----------------------------------------------------------------------------
-
-extern "C" {
-static gboolean
-parent_set_hook(GSignalInvocationHint*, guint, const GValue* param_values, void* data)
-{
-    wxGLCanvas* win = (wxGLCanvas*)data;
-    if (g_value_peek_pointer(&param_values[0]) == win->m_wxwindow)
-    {
-        const XVisualInfo* xvi = static_cast<XVisualInfo*>(win->GetXVisualInfo());
-        GdkVisual* visual = gtk_widget_get_visual(win->m_wxwindow);
-        if (GDK_VISUAL_XVISUAL(visual)->visualid != xvi->visualid)
-        {
-            GdkScreen* screen = gtk_widget_get_screen(win->m_wxwindow);
-            visual = gdk_x11_screen_lookup_visual(screen, xvi->visualid);
-#ifdef __WXGTK3__
-            gtk_widget_set_visual(win->m_wxwindow, visual);
-#else
-            GdkColormap* colormap = gdk_colormap_new(visual, false);
-            gtk_widget_set_colormap(win->m_wxwindow, colormap);
-            g_object_unref(colormap);
-#endif
-        }
-        // remove hook
-        return false;
-    }
-    return true;
-}
-}
-#endif // wxHAS_GLX && !__WXGTK4__
 
 //---------------------------------------------------------------------------
 // wxGlCanvas
@@ -187,18 +157,8 @@ bool wxGLCanvas::Create(wxWindow *parent,
     if ( !InitVisual(dispAttrs) )
         return false;
 
-#if defined(wxHAS_GLX) && !defined(__WXGTK4__)
-    // watch for the "parent-set" signal on m_wxwindow so we can set colormap
-    // before m_wxwindow is realized (which will occur before
-    // wxWindow::Create() returns if parent is already visible)
-    if ( GetGLXVersion() )
-    {
-        unsigned sig_id = g_signal_lookup("parent-set", GTK_TYPE_WIDGET);
-        g_signal_add_emission_hook(sig_id, 0, parent_set_hook, this, nullptr);
-    }
-#endif // wxHAS_GLX && !__WXGTK4__
-
-    wxWindow::Create( parent, id, pos, size, style, name );
+    if ( !wxWindow::Create(parent, id, pos, size, style, name) )
+        return false;
 
 #ifdef __WXGTK4__
     // "size-allocate" doesn't exist any more, and the EGL code needs to know
@@ -260,6 +220,50 @@ void wxGLCanvas::GTKHandleUnrealized()
     CallOnUnrealized();
 
     wxGLCanvasUnix::GTKHandleUnrealized();
+}
+
+void wxGLCanvas::GTKOnWidgetCreated()
+{
+    // GTK4 has no per-widget visual to set: widgets have no X window of their
+    // own, see GetXWindow().
+#if defined(GDK_WINDOWING_X11) && !defined(__WXGTK4__)
+    // m_wxwindow doesn't have a parent yet, so use our parent widget to find
+    // the display and screen it is going to be on.
+    GtkWidget* const parentWidget = m_parent->m_widget;
+
+#ifdef __WXGTK3__
+    if ( !wxGTKImpl::IsX11(gtk_widget_get_display(parentWidget)) )
+        return;
+#endif
+
+    // Both GLX and EGL need the X window to use the visual of the chosen
+    // GLXFBConfig or EGLConfig, so set it now, before m_wxwindow is realized,
+    // which happens when it is added to the parent if the parent is already
+    // realized.
+    //
+    // Note that we always set it explicitly, even if it's the same as the
+    // default one, as otherwise m_wxwindow would inherit the visual of its
+    // parent, which may be different.
+    const unsigned long visualID = GetXVisualID();
+    if ( !visualID )
+        return;
+
+    GdkScreen* const screen = gtk_widget_get_screen(parentWidget);
+    GdkVisual* const visual = gdk_x11_screen_lookup_visual(screen, visualID);
+    if ( !visual )
+    {
+        wxLogDebug("Configured X visual %#lx not found", visualID);
+        return;
+    }
+
+#ifdef __WXGTK3__
+    gtk_widget_set_visual(m_wxwindow, visual);
+#else
+    GdkColormap* colormap = gdk_colormap_new(visual, false);
+    gtk_widget_set_colormap(m_wxwindow, colormap);
+    g_object_unref(colormap);
+#endif
+#endif // GDK_WINDOWING_X11 && !__WXGTK4__
 }
 
 #endif // wxUSE_GLCANVAS

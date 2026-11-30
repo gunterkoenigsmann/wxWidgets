@@ -10,6 +10,7 @@
 #define _WX_GTK_TOOLBAR_H_
 
 typedef struct _GtkTooltips GtkTooltips;
+typedef struct _GtkToolItem GtkToolItem;
 
 // ----------------------------------------------------------------------------
 // wxToolBar
@@ -128,6 +129,57 @@ private:
 #endif
 
     wxDECLARE_DYNAMIC_CLASS(wxToolBar);
+};
+
+// ----------------------------------------------------------------------------
+// wxToolBarTool
+// ----------------------------------------------------------------------------
+
+class WXDLLIMPEXP_CORE wxToolBarTool : public wxToolBarToolBase
+{
+public:
+    wxToolBarTool(wxToolBar *tbar,
+                  int id,
+                  const wxString& label,
+                  const wxBitmapBundle& bitmap1,
+                  const wxBitmapBundle& bitmap2,
+                  wxItemKind kind,
+                  wxObject *clientData,
+                  const wxString& shortHelpString,
+                  const wxString& longHelpString)
+        : wxToolBarToolBase(tbar, id, label, bitmap1, bitmap2, kind,
+                            clientData, shortHelpString, longHelpString)
+    {
+    }
+
+    wxToolBarTool(wxToolBar *tbar, wxControl *control, const wxString& label)
+        : wxToolBarToolBase(tbar, control, label)
+    {
+    }
+
+    virtual void SetLabel(const wxString& label) override;
+
+private:
+    void SetImage();
+    void CreateDropDown();
+
+#ifdef __WXGTK4__
+    // GTK4 removed the entire GtkToolItem family, so a tool is assembled from
+    // ordinary widgets: m_item is what sits in the toolbar box (a button, a
+    // separator, a control's widget, or the box wrapping a dropdown button and
+    // its arrow), m_button is the button proper, and m_image is the GtkImage
+    // inside it, if the tool shows one.
+    GtkWidget* m_item = nullptr;
+    GtkWidget* m_button = nullptr;
+    GtkWidget* m_image = nullptr;
+#else
+    GtkToolItem* m_item = nullptr;
+#endif
+
+    friend class wxToolBar;
+
+private:
+    wxDECLARE_CLASS(wxToolBarTool);
 };
 
 #endif

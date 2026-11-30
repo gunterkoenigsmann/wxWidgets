@@ -49,6 +49,10 @@ struct WXDLLIMPEXP_CORE wxPizza
     void drop_retained();
 #endif
     void get_border(GtkBorder& border);
+#if defined(__WXGTK3__) && !defined(__WXGTK4__)
+    // Get the context to use for both measuring and drawing the themed border.
+    static GtkStyleContext* get_border_style_context();
+#endif
     void size_allocate_child(
         GtkWidget* child, int x, int y, int width, int height, int parent_width = -1);
 

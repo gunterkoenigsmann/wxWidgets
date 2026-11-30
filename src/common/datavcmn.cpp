@@ -185,6 +185,9 @@ bool wxDataViewModel::ItemDeleted( const wxDataViewItem &parent, const wxDataVie
 
 bool wxDataViewModel::ItemChanged( const wxDataViewItem &item )
 {
+    // The root item is never shown, so it can't change.
+    wxCHECK_MSG( item.IsOk(), false, "changed item must be valid" );
+
     bool ret = true;
 
     wxDataViewModelNotifiers::iterator iter;
@@ -230,6 +233,11 @@ bool wxDataViewModel::ItemsDeleted( const wxDataViewItem &parent, const wxDataVi
 
 bool wxDataViewModel::ItemsChanged( const wxDataViewItemArray &items )
 {
+    for ( const auto& item : items )
+    {
+        wxCHECK_MSG( item.IsOk(), false, "changed items must be valid" );
+    }
+
     bool ret = true;
 
     wxDataViewModelNotifiers::iterator iter;
@@ -245,6 +253,8 @@ bool wxDataViewModel::ItemsChanged( const wxDataViewItemArray &items )
 
 bool wxDataViewModel::ValueChanged( const wxDataViewItem &item, unsigned int col )
 {
+    wxCHECK_MSG( item.IsOk(), false, "item with changed value must be valid" );
+
     bool ret = true;
 
     wxDataViewModelNotifiers::iterator iter;
@@ -1862,6 +1872,8 @@ void wxDataViewEvent::InitData(wxDataObjectComposite* obj, wxDataFormat format)
 // wxDataViewSpinRenderer
 // -------------------------------------
 
+wxIMPLEMENT_CLASS(wxDataViewSpinRenderer, wxDataViewCustomRenderer);
+
 wxDataViewSpinRenderer::wxDataViewSpinRenderer( int min, int max, wxDataViewCellMode mode, int alignment ) :
    wxDataViewCustomRenderer(wxT("long"), mode, alignment )
 {
@@ -1941,6 +1953,8 @@ wxString wxDataViewSpinRenderer::GetAccessibleDescription() const
 
 #if defined(wxHAS_GENERIC_DATAVIEWCTRL)
 
+wxIMPLEMENT_CLASS(wxDataViewChoiceRenderer, wxDataViewCustomRenderer);
+
 wxDataViewChoiceRenderer::wxDataViewChoiceRenderer( const wxArrayString& choices, wxDataViewCellMode mode, int alignment ) :
    wxDataViewCustomRenderer(wxT("string"), mode, alignment )
 {
@@ -2015,6 +2029,8 @@ wxString wxDataViewChoiceRenderer::GetAccessibleDescription() const
 // wxDataViewChoiceByIndexRenderer
 // ----------------------------------------------------------------------------
 
+wxIMPLEMENT_CLASS(wxDataViewChoiceByIndexRenderer, wxDataViewChoiceRenderer);
+
 wxDataViewChoiceByIndexRenderer::wxDataViewChoiceByIndexRenderer( const wxArrayString &choices,
                                   wxDataViewCellMode mode, int alignment ) :
       wxDataViewChoiceRenderer( choices, mode, alignment )
@@ -2075,6 +2091,8 @@ wxString wxDataViewChoiceByIndexRenderer::GetAccessibleDescription() const
 // ---------------------------------------------------------
 
 #if (defined(wxHAS_GENERIC_DATAVIEWCTRL) || defined(__WXGTK__)) && wxUSE_DATEPICKCTRL
+
+wxIMPLEMENT_CLASS(wxDataViewDateRenderer, wxDataViewCustomRenderer);
 
 wxDataViewDateRenderer::wxDataViewDateRenderer(const wxString& varianttype,
                                               wxDataViewCellMode mode, int align)
