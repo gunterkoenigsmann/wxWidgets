@@ -315,21 +315,26 @@ TEST_CASE_METHOD(WindowTestCase,
                                              wxSize(100, 100));
     win->SetScrollbars(10, 10, 10, 100);
 
-    // Scroll as far down as the window goes.
+    // Scroll as far down as the window goes. How the ports report the range
+    // differs (wxQt subtracts the thumb), so the end positions are measured
+    // by scrolling there rather than computed.
     win->Scroll(0, 100);
-    const int thumb = win->GetScrollThumb(wxVERTICAL);
-    REQUIRE( thumb > 0 );
-    REQUIRE( win->GetScrollRange(wxVERTICAL) == 100 );
-    REQUIRE( win->GetScrollPos(wxVERTICAL) == 100 - thumb );
+    const int oldEnd = win->GetViewStart().y;
+    REQUIRE( oldEnd > 0 );
 
     // Still taller than the window, so that the scrollbar keeps its thumb,
     // but short enough for the old position to be past the end.
     win->SetVirtualSize(100, 300);
-    REQUIRE( win->GetScrollRange(wxVERTICAL) == 30 );
-    REQUIRE( win->GetScrollThumb(wxVERTICAL) == thumb );
+    const int posAfterShrink = win->GetScrollPos(wxVERTICAL);
+    const int startAfterShrink = win->GetViewStart().y;
 
-    CHECK( win->GetScrollPos(wxVERTICAL) == 30 - thumb );
-    CHECK( win->GetViewStart() == wxPoint(0, 30 - thumb) );
+    win->Scroll(0, 100);
+    const int newEnd = win->GetViewStart().y;
+    REQUIRE( newEnd > 0 );
+    REQUIRE( newEnd < oldEnd );
+
+    CHECK( posAfterShrink == win->GetScrollPos(wxVERTICAL) );
+    CHECK( startAfterShrink == newEnd );
 }
 
 #endif // wxUSE_SCROLLBAR
