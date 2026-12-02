@@ -303,6 +303,35 @@ TEST_CASE_METHOD(WindowTestCase, "Window::ScrolledWindowViewStart",
     CHECK( win->GetLastScrollWindowViewStart() == wxPoint(1, 1) );
 }
 
+// Shrinking the virtual size of a window scrolled near its end must move the
+// scrollbar's position back into the new range: a position past the end puts
+// the thumb outside the trough, where it is not drawn at all.
+TEST_CASE_METHOD(WindowTestCase,
+                 "Window::ScrolledWindowShrinkKeepsThumbInRange",
+                 "[window][scroll]")
+{
+    auto win = make_unique<wxScrolledWindow>(wxTheApp->GetTopWindow(),
+                                             wxID_ANY, wxDefaultPosition,
+                                             wxSize(100, 100));
+    win->SetScrollbars(10, 10, 10, 100);
+
+    // Scroll as far down as the window goes.
+    win->Scroll(0, 100);
+    const int thumb = win->GetScrollThumb(wxVERTICAL);
+    REQUIRE( thumb > 0 );
+    REQUIRE( win->GetScrollRange(wxVERTICAL) == 100 );
+    REQUIRE( win->GetScrollPos(wxVERTICAL) == 100 - thumb );
+
+    // Still taller than the window, so that the scrollbar keeps its thumb,
+    // but short enough for the old position to be past the end.
+    win->SetVirtualSize(100, 300);
+    REQUIRE( win->GetScrollRange(wxVERTICAL) == 30 );
+    REQUIRE( win->GetScrollThumb(wxVERTICAL) == thumb );
+
+    CHECK( win->GetScrollPos(wxVERTICAL) == 30 - thumb );
+    CHECK( win->GetViewStart() == wxPoint(0, 30 - thumb) );
+}
+
 #endif // wxUSE_SCROLLBAR
 
 TEST_CASE_METHOD(WindowTestCase, "Window::ShowHideEvent", "[window]")

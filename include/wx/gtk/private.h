@@ -97,13 +97,18 @@ inline void wxGtkScrollbarSetRange(wxGtkScrollbar* sb, double lower, double uppe
 #ifdef __WXGTK4__
     GtkAdjustment* const adj = gtk_scrollbar_get_adjustment(sb);
 
-    // gtk_range_set_range() clamped the value into the new range; the
-    // adjustment does the same, but only once both bounds are set, so freeze
-    // the notifications while they are.
-    g_object_freeze_notify(G_OBJECT(adj));
-    gtk_adjustment_set_lower(adj, lower);
-    gtk_adjustment_set_upper(adj, upper);
-    g_object_thaw_notify(G_OBJECT(adj));
+    // The value must be clamped into the new range, as gtk_range_set_range()
+    // does: the bound setters leave it alone, and a value past the end puts
+    // the thumb outside the trough, where it is not drawn. Configuring the
+    // adjustment clamps it to [lower, upper - page_size], so the page size
+    // must already be set when this is called.
+    gtk_adjustment_configure(adj,
+                             gtk_adjustment_get_value(adj),
+                             lower,
+                             upper,
+                             gtk_adjustment_get_step_increment(adj),
+                             gtk_adjustment_get_page_increment(adj),
+                             gtk_adjustment_get_page_size(adj));
 #else
     gtk_range_set_range(sb, lower, upper);
 #endif
