@@ -53,7 +53,8 @@
 //    gtk_accessible_set_accessible_parent(), even though
 //    gtk_accessible_get_first_accessible_child() right next to it does call
 //    its vfunc. So the chain has to exist before the walk starts, and the
-//    objects are made all at once the first time anything asks for them.
+//    objects are made all at once the first time anything asks for them
+//    (or soon after, see RequestChildren()).
 //    Verified on GTK 4.14.5 by docs/gtk/probes/gtk4-a11y-virtual-child.c.
 
 // ----------------------------------------------------------------------------
@@ -251,7 +252,7 @@ struct wxGtkAccChildClass
 
 // Defined below, once wxGTKAccessibleImpl is complete.
 static GtkWidget* wxGTKAccImplGetWidget(wxGTKAccessibleImpl* impl);
-static wxGtkAccChild* wxGTKAccImplGetChild(wxGTKAccessibleImpl* impl, int childId);
+static wxGtkAccChild* wxGTKAccImplFindChild(wxGTKAccessibleImpl* impl, int childId);
 static int wxGTKAccImplGetChildCount(wxGTKAccessibleImpl* impl);
 static bool wxGTKAccImplGetBounds(wxGTKAccessibleImpl* impl, int childId,
                                   wxRect& rect);
@@ -334,7 +335,7 @@ static GtkAccessible* wx_acc_child_get_next_accessible_sibling(GtkAccessible* ac
     if ( next > wxGTKAccImplGetChildCount(child->m_impl) )
         return nullptr;
 
-    wxGtkAccChild* const sibling = wxGTKAccImplGetChild(child->m_impl, next);
+    wxGtkAccChild* const sibling = wxGTKAccImplFindChild(child->m_impl, next);
 
     return sibling ? GTK_ACCESSIBLE(g_object_ref(sibling)) : nullptr;
 }
@@ -554,94 +555,147 @@ public:
         return count;
     }
 
-    // The object standing for childId, building all of them first if nothing
-    // has asked for them yet.
-    wxGtkAccChild* GetChild(int childId)
-    {
-        EnsureChildren();
-
-        return FindChild(childId);
-    }
-
-    // The object standing for childId if it has been built, never building it.
+    // The object standing for childId if it has been made, without making it.
+    //
+    // This is what anything GTK calls must use. GTK asks for children while it
+    // is realizing the parent's AT context, and making one there means
+    // gtk_accessible_set_accessible_parent(), which realizes that same context
+    // again from inside its own realization: the AT-SPI backend then registers
+    // the object twice and writes past the end of its data, which surfaces
+    // much later as a heap corruption abort when the window is destroyed.
     wxGtkAccChild* FindChild(int childId) const
     {
-        if ( childId < 1 || size_t(childId) > m_children.size() )
+        if ( childId < 1 )
             return nullptr;
 
-        return m_children[childId - 1];
+        const size_t index = size_t(childId - 1);
+        return index < m_children.size() ? m_children[index] : nullptr;
     }
 
-    // True while EnsureChildren() is running, during which the children are
-    // reported as not being there yet: see below.
-    bool IsBuildingChildren() const { return m_building; }
-
-    // Build the objects for all the child ids and chain them together.
-    //
-    // Nothing is built until something first asks for a child, but then all
-    // of them are. That is GTK's requirement rather than a choice: see the
-    // note at the top of this file.
-    //
-    // GTK may walk the tree while this runs. Since GTK 4.18, setting the
-    // parent of an object realizes its AT-SPI context, and realizing it asks
-    // the parent for its children, to find the new one's index -- so the walk
-    // comes back here, from inside the loop below. While that happens the
-    // window answers as if it had no virtual children yet. Building them
-    // again from inside the walk would nest once per child, deep enough to
-    // run a large wxGrid out of stack, and each level would walk all of them
-    // again.
-    void EnsureChildren()
+    // Whether the sibling chain is there for the number of children the
+    // wxAccessible reports now.
+    bool HasChildren()
     {
-        if ( m_building )
+        return m_builtChildCount > 0 && m_builtChildCount == GetChildCount();
+    }
+
+    // Build the chain for a GTK call asking for the first child: right away
+    // if that is safe, otherwise from the event loop.
+    //
+    // Making a child realizes the widget's AT context, which is harmless once
+    // it is realized and fatal while GTK is still realizing it -- see
+    // FindChild(). GTK marks a context realized only after its realization
+    // has finished, so "not realized yet" covers both "never asked" and "being
+    // realized right now", and only the first is safe; the event loop is
+    // where both are. Once the chain is built from there, GTK tells an
+    // assistive technology that the children changed, so the walk that found
+    // none sees them the next time.
+    //
+    // GTK's test backend (GTK_A11Y=test) never realizes anything by walking
+    // the tree, so there building right away is always safe -- and needed,
+    // since nothing there ever realizes a context that is merely asked about.
+    void RequestChildren()
+    {
+        if ( m_building || HasChildren() )
             return;
 
+        if ( IsSafeToBuildNow() )
+        {
+            EnsureChildren();
+            return;
+        }
+
+        if ( !m_buildSource )
+            m_buildSource = g_idle_add(&wxGTKAccessibleImpl::BuildChildren, this);
+    }
+
+    // Make, or find, the object standing for childId.
+    wxGtkAccChild* GetChild(int childId)
+    {
+        if ( childId < 1 )
+            return nullptr;
+
+        const size_t index = size_t(childId - 1);
+        if ( m_children.size() <= index )
+            m_children.resize(index + 1, nullptr);
+
+        if ( !m_children[index] )
+        {
+            int askId;
+            wxAccRole role = wxROLE_NONE;
+            if ( QueryTarget(childId, &askId)->GetRole(askId, &role) != wxACC_OK )
+                role = wxROLE_NONE;
+
+            wxGtkAccChild* const child = WX_ACC_CHILD(
+                g_object_new(wx_acc_child_get_type(), nullptr));
+
+            child->m_accessible = m_acc;
+            child->m_impl = this;
+            child->m_childId = childId;
+            child->m_role = wxGTKAccessibleRole(role);
+
+            m_children[index] = child;
+
+            if ( GtkWidget* const widget = GetWidget() )
+            {
+                // The parent and the next sibling are given in one call
+                // because giving them separately, with
+                // gtk_accessible_update_next_accessible_sibling(), drops a
+                // reference on the parent widget -- see
+                // docs/gtk/probes/gtk4-a11y-virtual-child.c. The sibling is
+                // null because it is answered by a vfunc instead: siblings
+                // are made as the walk reaches them, not in advance.
+                gtk_accessible_set_accessible_parent(GTK_ACCESSIBLE(child),
+                                                     GTK_ACCESSIBLE(widget),
+                                                     nullptr);
+            }
+
+            UpdateChild(childId);
+        }
+
+        return m_children[index];
+    }
+
+    // Build the whole sibling chain, back to front so that each child can be
+    // given its successor when its parent is set: the two-argument form of
+    // gtk_accessible_set_accessible_parent() is the only safe way to say what
+    // comes next -- see the comment in GetChild().
+    //
+    // Nothing is built until an assistive technology first walks the tree, but
+    // once it does, all of it is. That is GTK's requirement rather than a
+    // choice: see the note at the top of this file. Called from the event
+    // loop, or once the widget's AT context is realized: see RequestChildren().
+    void EnsureChildren()
+    {
         const int count = GetChildCount();
-        if ( count < 1 || count == m_linkedCount )
+        if ( count < 1 )
             return;
 
         GtkWidget* const widget = GetWidget();
         if ( !widget )
             return;
 
+        // Making the children makes GTK walk them, and the walk asks for the
+        // first child again before the chain is complete.
         m_building = true;
 
-        if ( m_children.size() < size_t(count) )
-            m_children.resize(count, nullptr);
-
-        // The objects are made, and told everything about themselves, before
-        // any of them gets a parent: an object without one cannot be found,
-        // and its context is not realized, so nothing is announced and
-        // nothing comes back here.
-        for ( int childId = 1; childId <= count; childId++ )
-        {
-            if ( !m_children[childId - 1] )
-            {
-                m_children[childId - 1] = MakeChild(childId);
-                UpdateChild(childId);
-            }
-        }
-
-        // Back to front, so that each child can be given its successor when
-        // its parent is set. The two-argument form of
-        // gtk_accessible_set_accessible_parent() is the only safe way to say
-        // what comes next, because
-        // gtk_accessible_update_next_accessible_sibling() drops a reference
-        // on the parent widget -- see
-        // docs/gtk/probes/gtk4-a11y-virtual-child.c.
         for ( int childId = count; childId >= 1; childId-- )
         {
-            wxGtkAccChild* const next = childId < count
-                                            ? m_children[childId]
-                                            : nullptr;
+            wxGtkAccChild* const child = GetChild(childId);
+            if ( !child )
+                continue;
+
+            wxGtkAccChild* const next = childId < count ? GetChild(childId + 1)
+                                                        : nullptr;
 
             gtk_accessible_set_accessible_parent(
-                GTK_ACCESSIBLE(m_children[childId - 1]),
+                GTK_ACCESSIBLE(child),
                 GTK_ACCESSIBLE(widget),
                 next ? GTK_ACCESSIBLE(next) : nullptr);
         }
 
-        m_linkedCount = count;
         m_building = false;
+        m_builtChildCount = count;
     }
 
     // Copy what the wxAccessible says about childId into GTK's cache.
@@ -650,30 +704,34 @@ public:
         if ( childId < 1 )
             return;
 
-        wxGtkAccChild* const child = FindChild(childId);
-        if ( !child )
+        const size_t index = size_t(childId - 1);
+        if ( index >= m_children.size() || !m_children[index] )
             return;
 
-        // Everything is asked before anything is pushed, and target is not
-        // used after that. Pushing a change can make GTK walk the tree, the
-        // walk can ask about other children, and wxGrid answers those with a
-        // new object that replaces -- and deletes -- the one asked here.
+        wxGtkAccChild* const child = m_children[index];
+
+        // Everything is asked before anything is pushed, and the object to ask
+        // is looked up again for every question. Both pushing a change and
+        // answering a question can make GTK walk the tree, the walk asks about
+        // other children, and wxGrid answers those with a new object that
+        // replaces -- and deletes -- the one asked before.
         int askId;
-        wxAccessible* const target = QueryTarget(childId, &askId);
 
         wxString name;
-        const wxAccStatus nameStatus = target->GetName(askId, &name);
+        const wxAccStatus nameStatus =
+            QueryTarget(childId, &askId)->GetName(askId, &name);
 
         wxString description;
         const wxAccStatus descriptionStatus =
-            target->GetDescription(askId, &description);
+            QueryTarget(childId, &askId)->GetDescription(askId, &description);
 
         wxString shortcut;
         const wxAccStatus shortcutStatus =
-            target->GetKeyboardShortcut(askId, &shortcut);
+            QueryTarget(childId, &askId)->GetKeyboardShortcut(askId, &shortcut);
 
         long state = 0;
-        const bool hasState = target->GetState(askId, &state) == wxACC_OK;
+        const bool hasState =
+            QueryTarget(childId, &askId)->GetState(askId, &state) == wxACC_OK;
 
         GtkAccessible* const accessible = GTK_ACCESSIBLE(child);
 
@@ -743,8 +801,7 @@ public:
     // GTK4 has no way to say "this child now has the focus" -- focus is one of
     // the platform states, which are pulled and never pushed. The ARIA way to
     // say it for a composite widget is to point the widget at the item that
-    // currently stands in for it, which is what this does. The relation needs
-    // an object to point at, so this builds the children if nothing has yet.
+    // currently stands in for it, which is what this does.
     void UpdateFocus()
     {
         GtkWidget* const widget = GetWidget();
@@ -785,8 +842,9 @@ public:
     {
         UpdateSelf();
 
-        // Only the children that have been built: if none have, nothing has
-        // asked about them and there is nothing to refresh.
+        // Children are refreshed as they are visited rather than all at once:
+        // the ones that were never materialised have nothing to refresh, and
+        // the ones that were are few.
         for ( size_t n = 0; n < m_children.size(); n++ )
         {
             if ( m_children[n] )
@@ -798,11 +856,17 @@ public:
 
     void Detach()
     {
+        if ( m_buildSource )
+        {
+            g_source_remove(m_buildSource);
+            m_buildSource = 0;
+        }
+        m_builtChildCount = 0;
+
         // Taken out of m_children before any is released: releasing one can
         // make GTK walk the tree, and the walk must not find the others.
         wxVector<wxGtkAccChild*> children;
         children.swap(m_children);
-        m_linkedCount = 0;
 
         // Nor may the widget go on pointing at one of them.
         if ( m_widget && !children.empty() )
@@ -828,23 +892,42 @@ public:
     }
 
 private:
-    // A new object for childId, with the role it will keep, and no parent.
-    wxGtkAccChild* MakeChild(int childId)
+    bool IsSafeToBuildNow()
     {
-        int askId;
-        wxAccRole role = wxROLE_NONE;
-        if ( QueryTarget(childId, &askId)->GetRole(askId, &role) != wxACC_OK )
-            role = wxROLE_NONE;
+        GtkWidget* const widget = GetWidget();
+        if ( !widget )
+            return false;
 
-        wxGtkAccChild* const child = WX_ACC_CHILD(
-            g_object_new(wx_acc_child_get_type(), nullptr));
+        GtkATContext* const context =
+            gtk_accessible_get_at_context(GTK_ACCESSIBLE(widget));
+        if ( !context )
+            return false;
 
-        child->m_accessible = m_acc;
-        child->m_impl = this;
-        child->m_childId = childId;
-        child->m_role = wxGTKAccessibleRole(role);
+        gboolean realized = FALSE;
+        if ( g_object_class_find_property(G_OBJECT_GET_CLASS(context),
+                                          "realized") )
+            g_object_get(context, "realized", &realized, nullptr);
 
-        return child;
+        // Not public API, so known by name only.
+        const GType testType = g_type_from_name("GtkTestATContext");
+        const bool isTest = testType &&
+                            G_TYPE_CHECK_INSTANCE_TYPE(context, testType);
+
+        g_object_unref(context);
+
+        return realized || isTest;
+    }
+
+    static gboolean BuildChildren(gpointer data)
+    {
+        wxGTKAccessibleImpl* const self = static_cast<wxGTKAccessibleImpl*>(data);
+
+        // Cleared only afterwards: building the chain makes GTK ask for the
+        // children again, and that must not queue a second build.
+        self->EnsureChildren();
+        self->m_buildSource = 0;
+
+        return G_SOURCE_REMOVE;
     }
 
     void ClearWidgetData()
@@ -863,10 +946,13 @@ private:
     wxAccessible* const m_acc;
     wxVector<wxGtkAccChild*> m_children;
 
-    // How many of m_children are chained together under the widget, or 0 if
-    // they have not been yet.
-    int m_linkedCount = 0;
+    // How many children EnsureChildren() last chained together, or 0.
+    int m_builtChildCount = 0;
 
+    // The idle source that will build the chain, or 0 if none is pending.
+    guint m_buildSource = 0;
+
+    // Whether EnsureChildren() is running.
     bool m_building = false;
 
     // Weak: the widget can be destroyed while the wxAccessible is still alive.
@@ -880,9 +966,9 @@ static GtkWidget* wxGTKAccImplGetWidget(wxGTKAccessibleImpl* impl)
     return impl->GetWidget();
 }
 
-static wxGtkAccChild* wxGTKAccImplGetChild(wxGTKAccessibleImpl* impl, int childId)
+static wxGtkAccChild* wxGTKAccImplFindChild(wxGTKAccessibleImpl* impl, int childId)
 {
-    return impl->GetChild(childId);
+    return impl->FindChild(childId);
 }
 
 static int wxGTKAccImplGetChildCount(wxGTKAccessibleImpl* impl)
@@ -914,12 +1000,12 @@ GtkAccessible* wxGTKPizzaGetFirstAccessibleChild(GtkWidget* widget)
 
     // No wxAccessible attached, or one that describes no children: the widget
     // keeps whatever accessible children GTK finds for it by itself.
-    if ( !impl || impl->IsBuildingChildren() || impl->GetChildCount() < 1 )
+    if ( !impl || impl->GetChildCount() < 1 )
         return nullptr;
 
-    impl->EnsureChildren();
+    impl->RequestChildren();
 
-    wxGtkAccChild* const child = impl->GetChild(1);
+    wxGtkAccChild* const child = impl->FindChild(1);
 
     return child ? GTK_ACCESSIBLE(g_object_ref(child)) : nullptr;
 }

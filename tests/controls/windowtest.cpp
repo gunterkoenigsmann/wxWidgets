@@ -59,6 +59,7 @@
 #ifdef __WXGTK4__
     #include "wx/button.h"
     #include "wx/popupwin.h"
+    #include "wx/scrolbar.h"
     #include "wx/scrolwin.h"
     #include "wx/gtk/private/wrapgtk.h"
     #include "wx/gtk/private/win_gtk.h"
@@ -106,11 +107,25 @@ public:
     }
 };
 
+// Allows checking whether the context help mode is still active.
+class ContextHelpTester : public wxContextHelp
+{
+public:
+    explicit ContextHelpTester(wxWindow* win)
+        : wxContextHelp(win, false)
+    {
+    }
+
+    bool IsInHelp() const { return m_inHelp; }
+};
+
 class ContextHelpCaptureLostState : public wxEvtHandler
 {
 public:
-    explicit ContextHelpCaptureLostState(ContextHelpCaptureLostTester* win)
+    ContextHelpCaptureLostState(ContextHelpCaptureLostTester* win,
+                                const ContextHelpTester& contextHelp)
         : m_win(win),
+          m_contextHelp(contextHelp),
           m_captureLostTimer(this),
           m_fallbackTimer(this)
     {
@@ -146,6 +161,12 @@ private:
             return;
         }
 
+        // Under some ports (notably wxQt) the timer can fire before control
+        // returns from wxContextHelp::EventLoop() even if the context help
+        // mode had been already ended, so check for this.
+        if ( !m_contextHelp.IsInHelp() )
+            return;
+
         m_fallbackUsed = true;
 
         wxKeyEvent eventKey(wxEVT_KEY_DOWN);
@@ -154,6 +175,7 @@ private:
     }
 
     ContextHelpCaptureLostTester* const m_win;
+    const ContextHelpTester& m_contextHelp;
     wxTimer m_captureLostTimer;
     wxTimer m_fallbackTimer;
     bool m_done = false;
@@ -281,6 +303,40 @@ TEST_CASE_METHOD(WindowTestCase, "Window::ScrolledWindowViewStart",
     CHECK( win->GetLastScrollWindowViewStart() == wxPoint(1, 1) );
 }
 
+// Shrinking the virtual size of a window scrolled near its end must move the
+// scrollbar's position back into the new range: a position past the end puts
+// the thumb outside the trough, where it is not drawn at all.
+TEST_CASE_METHOD(WindowTestCase,
+                 "Window::ScrolledWindowShrinkKeepsThumbInRange",
+                 "[window][scroll]")
+{
+    auto win = make_unique<wxScrolledWindow>(wxTheApp->GetTopWindow(),
+                                             wxID_ANY, wxDefaultPosition,
+                                             wxSize(100, 100));
+    win->SetScrollbars(10, 10, 10, 100);
+
+    // Scroll as far down as the window goes. How the ports report the range
+    // differs (wxQt subtracts the thumb), so the end positions are measured
+    // by scrolling there rather than computed.
+    win->Scroll(0, 100);
+    const int oldEnd = win->GetViewStart().y;
+    REQUIRE( oldEnd > 0 );
+
+    // Still taller than the window, so that the scrollbar keeps its thumb,
+    // but short enough for the old position to be past the end.
+    win->SetVirtualSize(100, 300);
+    const int posAfterShrink = win->GetScrollPos(wxVERTICAL);
+    const int startAfterShrink = win->GetViewStart().y;
+
+    win->Scroll(0, 100);
+    const int newEnd = win->GetViewStart().y;
+    REQUIRE( newEnd > 0 );
+    REQUIRE( newEnd < oldEnd );
+
+    CHECK( posAfterShrink == win->GetScrollPos(wxVERTICAL) );
+    CHECK( startAfterShrink == newEnd );
+}
+
 #endif // wxUSE_SCROLLBAR
 
 TEST_CASE_METHOD(WindowTestCase, "Window::ShowHideEvent", "[window]")
@@ -322,6 +378,85 @@ TEST_CASE_METHOD(WindowTestCase, "Window::KeyEvent", "[window]")
     CHECK( keyup.GetCount() == 5 );
     CHECK( keychar.GetCount() == 4 );
 #endif
+}
+
+TEST_CASE_METHOD(WindowTestCase, "Window::MouseWheel", "[window]")
+{
+#if wxUSE_UIACTIONSIMULATOR
+    if ( !EnableUITests() )
+        return;
+
+    struct WheelInfo
+    {
+        wxMouseWheelAxis axis;
+        int rotation;
+    };
+    std::vector<WheelInfo> wheels;
+
+    m_window->Bind(wxEVT_MOUSEWHEEL, [&wheels](wxMouseEvent& event)
+        {
+            wheels.push_back({event.GetWheelAxis(), event.GetWheelRotation()});
+        });
+
+    wxUIActionSimulator sim;
+
+    // Before Windows 10, wheel events were sent to the focused window rather
+    // than the one under the mouse, so make sure our window has focus.
+    m_window->SetFocus();
+
+    const wxRect rect = m_window->GetScreenRect();
+    sim.MouseMove(rect.GetPosition() + rect.GetSize() / 2);
+    wxYield();
+
+    int rotation = 0;
+    wxMouseWheelAxis axis = wxMOUSE_WHEEL_VERTICAL;
+
+    SECTION("Up")
+    {
+        rotation = 1;
+    }
+
+    SECTION("Down")
+    {
+        rotation = -2;
+    }
+
+    SECTION("Right")
+    {
+        rotation = 1;
+        axis = wxMOUSE_WHEEL_HORIZONTAL;
+    }
+
+    SECTION("Left")
+    {
+        rotation = -2;
+        axis = wxMOUSE_WHEEL_HORIZONTAL;
+    }
+
+    REQUIRE( sim.MouseWheel(rotation, axis) );
+
+    WaitFor("mouse wheel event", [&wheels]() { return !wheels.empty(); });
+
+    // We may get more than one event for a multi-notch rotation, so wait a bit
+    // more to let all of them arrive.
+    YieldForAWhile();
+
+    REQUIRE( !wheels.empty() );
+
+    // Don't check the exact rotation value as it depends on the platform and
+    // possibly the user settings, but its sign must be correct.
+    int total = 0;
+    for ( const auto& wheel : wheels )
+    {
+        CHECK( wheel.axis == axis );
+        total += wheel.rotation;
+    }
+
+    if ( rotation > 0 )
+        CHECK( total > 0 );
+    else
+        CHECK( total < 0 );
+#endif // wxUSE_UIACTIONSIMULATOR
 }
 
 TEST_CASE_METHOD(WindowTestCase, "Window::FocusEvent", "[window]")
@@ -553,7 +688,10 @@ TEST_CASE_METHOD(WindowTestCase, "Window::PressAfterLayoutChange",
     CHECK( leftDowns == 0 );
 }
 
-#if wxUSE_SCROLLBAR
+// Not under MSW, where the press on the thumb starts the system's modal
+// scrollbar tracking loop inside the next wxYield(). Only the release ends
+// that loop, and this test sends it after the yield returns.
+#if wxUSE_SCROLLBAR && !defined(__WXMSW__)
 TEST_CASE_METHOD(WindowTestCase, "Window::PressAfterScrollbarClick",
                  "[window][mouse]")
 {
@@ -638,7 +776,7 @@ TEST_CASE_METHOD(WindowTestCase, "Window::PressAfterScrollbarClick",
     CHECK( otherDowns == 1 );
     CHECK( otherUps == 1 );
 }
-#endif // wxUSE_SCROLLBAR
+#endif // wxUSE_SCROLLBAR && !__WXMSW__
 #endif // wxUSE_UIACTIONSIMULATOR
 
 #ifdef __WXGTK4__
@@ -991,10 +1129,10 @@ TEST_CASE_METHOD(WindowTestCase, "Window::ContextHelpCaptureLost",
         make_unique<ContextHelpCaptureLostTester>(wxTheApp->GetTopWindow());
     auto* const win = winPtr.get();
 
-    ContextHelpCaptureLostState state(win);
-    state.Start();
+    ContextHelpTester contextHelp(win);
 
-    wxContextHelp contextHelp(win, false);
+    ContextHelpCaptureLostState state(win, contextHelp);
+    state.Start();
 
     CHECK(contextHelp.BeginContextHelp(win));
 
@@ -1350,6 +1488,107 @@ TEST_CASE_METHOD(WindowTestCase, "Window::Enable", "[window]")
     child->Enable();
     CHECK(child->IsEnabled());
     CHECK(child->IsThisEnabled());
+}
+
+namespace
+{
+
+// Window recording the calls to OnEnabledStateChanged() as a string of "+"
+// (enabled) and "-" (disabled) characters.
+class EnabledStateTrackingWindow : public wxWindow
+{
+public:
+    explicit EnabledStateTrackingWindow(wxWindow* parent)
+        : wxWindow(parent, wxID_ANY)
+    {
+    }
+
+    // Return the calls made since the last call to this function.
+    wxString GetCalls()
+    {
+        wxString calls;
+        calls.swap(m_calls);
+        return calls;
+    }
+
+protected:
+    void OnEnabledStateChanged(bool enabled) override
+    {
+        m_calls += enabled ? '+' : '-';
+    }
+
+private:
+    wxString m_calls;
+};
+
+} // anonymous namespace
+
+TEST_CASE_METHOD(WindowTestCase, "Window::OnEnabledStateChanged", "[window]")
+{
+    auto* const parent = new EnabledStateTrackingWindow(m_window);
+    auto* const child = new EnabledStateTrackingWindow(parent);
+
+    m_window->Disable();
+    CHECK( parent->GetCalls() == "-" );
+    CHECK( child->GetCalls() == "-" );
+
+    // Disabling a window inside an already disabled one doesn't change its
+    // state, and neither does enabling its parent back.
+    parent->Disable();
+    CHECK( parent->GetCalls() == "" );
+    CHECK( child->GetCalls() == "" );
+
+    m_window->Enable();
+    CHECK( parent->GetCalls() == "" );
+    CHECK( child->GetCalls() == "" );
+
+    parent->Enable();
+    CHECK( parent->GetCalls() == "+" );
+    CHECK( child->GetCalls() == "+" );
+
+    // A disabled child is not affected by its parent state.
+    child->Disable();
+    CHECK( child->GetCalls() == "-" );
+
+    parent->Disable();
+    parent->Enable();
+    CHECK( parent->GetCalls() == "-+" );
+    CHECK( child->GetCalls() == "" );
+
+    child->Enable();
+    CHECK( child->GetCalls() == "+" );
+
+    SECTION("Reparent")
+    {
+        wxWindow* const other = new wxWindow(m_window->GetParent(), wxID_ANY);
+        other->Disable();
+
+        parent->Reparent(other);
+        CHECK( parent->GetCalls() == "-" );
+        CHECK( child->GetCalls() == "-" );
+
+        parent->Reparent(m_window);
+        CHECK( parent->GetCalls() == "+" );
+        CHECK( child->GetCalls() == "+" );
+    }
+
+    SECTION("TLW")
+    {
+        // The state of the TLW itself is ignored.
+        wxWindow* const tlw = wxGetTopLevelParent(m_window);
+        tlw->Disable();
+        CHECK( parent->GetCalls() == "" );
+        CHECK( child->GetCalls() == "" );
+
+        parent->Disable();
+        parent->Enable();
+        CHECK( parent->GetCalls() == "-+" );
+        CHECK( child->GetCalls() == "-+" );
+
+        tlw->Enable();
+        CHECK( parent->GetCalls() == "" );
+        CHECK( child->GetCalls() == "" );
+    }
 }
 
 TEST_CASE_METHOD(WindowTestCase, "Window::FindWindowBy", "[window]")
@@ -2116,3 +2355,72 @@ TEST_CASE("Window::AccessibleDestroyEvent", "[window][accessibility]")
 }
 
 #endif // __WXGTK4__ && wxUSE_ACCESSIBILITY
+
+#if defined(__WXGTK4__) && wxUSE_SCROLLBAR
+
+// GTK 4 sends wxEVT_SCROLL_THUMBRELEASE from an idle callback queued when the
+// mouse button is let go, and the scrollbar may be gone by the time it runs.
+// The release is fed to wxScrollBar's own click gesture, as GTK would.
+TEST_CASE("wxScrollBar::DestroyedBeforeThumbRelease", "[scrollbar][gtk]")
+{
+    // Presses the thumb, drags it and lets go, which queues the idle
+    // callback, then returns without letting it run.
+    const auto dragAndRelease = [](wxScrollBar* sb)
+    {
+        GtkGesture* gesture = nullptr;
+        GListModel* const controllers =
+            gtk_widget_observe_controllers(sb->GetHandle());
+        for ( guint n = 0; n < g_list_model_get_n_items(controllers); n++ )
+        {
+            GObject* const c = G_OBJECT(g_list_model_get_item(controllers, n));
+            if ( GTK_IS_GESTURE_CLICK(c) &&
+                    gtk_event_controller_get_propagation_phase(
+                        GTK_EVENT_CONTROLLER(c)) == GTK_PHASE_CAPTURE )
+                gesture = GTK_GESTURE(c);
+            g_object_unref(c);
+        }
+        g_object_unref(controllers);
+        REQUIRE( gesture );
+
+        GtkAdjustment* const adj =
+            gtk_scrollbar_get_adjustment(GTK_SCROLLBAR(sb->GetHandle()));
+
+        g_signal_emit_by_name(gesture, "pressed", 1, 1.0, 1.0);
+        gtk_adjustment_set_value(adj, 50);
+        g_signal_emit_by_name(gesture, "released", 1, 1.0, 1.0);
+    };
+
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+
+    // The control: left alone, the release does arrive. Without this the
+    // case below would pass for a release that was never queued at all.
+    {
+        std::unique_ptr<wxScrollBar>
+            sb(new wxScrollBar(parent, wxID_ANY));
+        sb->SetScrollbar(0, 10, 100, 10);
+
+        int releases = 0;
+        sb->Bind(wxEVT_SCROLL_THUMBRELEASE,
+                 [&releases](wxScrollEvent&) { releases++; });
+
+        dragAndRelease(sb.get());
+        CHECK( releases == 0 );
+        CHECK( WaitFor("thumb release",
+                       [&releases]() { return releases == 1; }) );
+    }
+
+    // Destroyed before the idle callback runs. Only valgrind or an address
+    // sanitizer sees the freed window being read; elsewhere this at least
+    // runs the callback against it.
+    {
+        wxScrollBar* const sb = new wxScrollBar(parent, wxID_ANY);
+        sb->SetScrollbar(0, 10, 100, 10);
+
+        dragAndRelease(sb);
+        delete sb;
+
+        YieldForAWhile();
+    }
+}
+
+#endif // __WXGTK4__ && wxUSE_SCROLLBAR

@@ -904,8 +904,7 @@ draw_border(GtkWidget* widget, GdkEventExpose* gdk_event, wxWindow* win)
     {
 #ifdef __WXGTK3__
         //TODO: wxBORDER_RAISED/wxBORDER_SUNKEN
-        GtkStyleContext*
-            sc = gtk_widget_get_style_context(wxGTKPrivate::GetEntryWidget());
+        GtkStyleContext* const sc = wxPizza::get_border_style_context();
 
         gtk_render_frame(sc, cr, x, y, w, h);
 #else // !__WXGTK3__
@@ -1395,7 +1394,8 @@ static void wxFillOtherKeyEventFields(wxKeyEvent& event,
 #else
     event.m_altDown = (keyData.state & GDK_MOD1_MASK) != 0;
 #endif
-    event.m_metaDown = (keyData.state & GDK_META_MASK) != 0;
+    event.m_metaDown =
+        (keyData.state & (GDK_META_MASK | GDK_SUPER_MASK)) != 0;
 
     // At least with current Linux systems, MOD5 corresponds to AltGr key and
     // we represent it, for consistency with Windows, which really allows to
@@ -3592,8 +3592,11 @@ static wxWindowGTK* ChildWithOwnWindowUnder(wxWindowGTK* win, double x, double y
     if ( !win->m_wxwindow )
         return nullptr;
 
-    wxCoord xx = wxRound(x);
-    wxCoord yy = wxRound(y);
+    // Children are positioned in client coordinates, which start inside the
+    // border.
+    const GtkBorder border = wxGTKGetClientBorder(win);
+    wxCoord xx = wxRound(x) - border.left;
+    wxCoord yy = wxRound(y) - border.top;
 
     wxPizza* const pizza = WX_PIZZA(win->m_wxwindow);
     xx += pizza->m_scroll_x;
@@ -5011,10 +5014,7 @@ wxMouseState wxGetMouseState()
     GdkDisplay* display = wxGetTopLevelGdkDisplay();
 #ifdef __WXGTK3__
     GdkWindow* window = wxGetTopLevelGDK();
-    wxGCC_WARNING_SUPPRESS(deprecated-declarations)
-    GdkDeviceManager* manager = gdk_display_get_device_manager(display);
-    GdkDevice* device = gdk_device_manager_get_client_pointer(manager);
-    wxGCC_WARNING_RESTORE()
+    GdkDevice* device = wx_get_gdk_device_from_display(display);
     gdk_device_get_position(device, nullptr, &x, &y);
     gdk_device_get_state(device, window, nullptr, &mask);
 #else
@@ -5038,7 +5038,7 @@ wxMouseState wxGetMouseState()
 #else
     ms.SetAltDown((mask & GDK_MOD1_MASK) != 0);
 #endif
-    ms.SetMetaDown((mask & GDK_META_MASK) != 0);
+    ms.SetMetaDown((mask & (GDK_META_MASK | GDK_SUPER_MASK)) != 0);
 
     return ms;
 }
@@ -5292,6 +5292,9 @@ bool wxWindowGTK::Create( wxWindow *parent,
             G_CALLBACK(parent_set), this);
     }
 #endif
+
+    GTKOnWidgetCreated();
+
     if (!HasFlag(wxHSCROLL) && !HasFlag(wxVSCROLL))
         m_widget = m_wxwindow;
     else
@@ -5769,6 +5772,21 @@ enum TrackedGesture
 };
 
 extern "C" {
+// Gesture positions are relative to the widget, while wx reports them in
+// client coordinates, which under GTK4 start inside the border, if any.
+static wxPoint GestureClientPoint(wxWindowGTK* win, double x, double y)
+{
+    wxPoint pt(wxRound(x), wxRound(y));
+#ifdef __WXGTK4__
+    const GtkBorder border = wxGTKGetClientBorder(win);
+    pt.x -= border.left;
+    pt.y -= border.top;
+#else
+    wxUnusedVar(win);
+#endif
+    return pt;
+}
+
 static void
 horizontal_pan_gesture_end_callback(GtkGesture* gesture, GdkEventSequence* sequence, wxWindow* win)
 {
@@ -5792,7 +5810,7 @@ horizontal_pan_gesture_end_callback(GtkGesture* gesture, GdkEventSequence* seque
     wxPanGestureEvent event(win->GetId());
 
     event.SetEventObject(win);
-    event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
+    event.SetPosition(GestureClientPoint(win, x, y));
     event.SetGestureEnd();
 
     data->m_activeGestures &= ~horizontal_pan;
@@ -5825,7 +5843,7 @@ vertical_pan_gesture_end_callback(GtkGesture* gesture, GdkEventSequence* sequenc
     wxPanGestureEvent event(win->GetId());
 
     event.SetEventObject(win);
-    event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
+    event.SetPosition(GestureClientPoint(win, x, y));
     event.SetGestureEnd();
 
     data->m_activeGestures &= ~vertical_pan;
@@ -5861,7 +5879,7 @@ pan_gesture_callback(GtkGesture* gesture, GtkPanDirection direction, gdouble off
     wxPanGestureEvent event(win->GetId());
 
     event.SetEventObject(win);
-    event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
+    event.SetPosition(GestureClientPoint(win, x, y));
 
     TrackedGesture gesture_type = direction == GTK_PAN_DIRECTION_UP || direction == GTK_PAN_DIRECTION_DOWN
                                     ? vertical_pan : horizontal_pan;
@@ -5933,7 +5951,7 @@ zoom_gesture_callback(GtkGesture* gesture, gdouble scale, wxWindow* win)
     wxZoomGestureEvent event(win->GetId());
 
     event.SetEventObject(win);
-    event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
+    event.SetPosition(GestureClientPoint(win, x, y));
     event.SetZoomFactor(scale);
 
     // Cancel "Two Finger Tap Event" if scale has changed
@@ -5946,7 +5964,7 @@ zoom_gesture_callback(GtkGesture* gesture, gdouble scale, wxWindow* win)
 
     // Save this point because the point obtained through gtk_gesture_get_bounding_box_center()
     // in the "end" signal is not a zoom center
-    data->m_lastGesturePoint = wxPoint(wxRound(x), wxRound(y));
+    data->m_lastGesturePoint = GestureClientPoint(win, x, y);
 
     win->GTKProcessEvent(event);
 }
@@ -5970,7 +5988,7 @@ zoom_gesture_begin_callback(GtkGesture* gesture, GdkEventSequence* WXUNUSED(sequ
     wxZoomGestureEvent event(win->GetId());
 
     event.SetEventObject(win);
-    event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
+    event.SetPosition(GestureClientPoint(win, x, y));
     event.SetGestureStart();
 
     data->m_activeGestures |= zoom;
@@ -5979,7 +5997,7 @@ zoom_gesture_begin_callback(GtkGesture* gesture, GdkEventSequence* WXUNUSED(sequ
 
     // Save this point because the point obtained through gtk_gesture_get_bounding_box_center()
     // in the "end" signal is not a zoom center
-    data->m_lastGesturePoint = wxPoint(wxRound(x), wxRound(y));
+    data->m_lastGesturePoint = GestureClientPoint(win, x, y);
 
     win->GTKProcessEvent(event);
 }
@@ -6030,7 +6048,7 @@ rotate_gesture_begin_callback(GtkGesture* gesture, GdkEventSequence* WXUNUSED(se
     wxRotateGestureEvent event(win->GetId());
 
     event.SetEventObject(win);
-    event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
+    event.SetPosition(GestureClientPoint(win, x, y));
     event.SetGestureStart();
 
     data->m_activeGestures |= rotate;
@@ -6039,7 +6057,7 @@ rotate_gesture_begin_callback(GtkGesture* gesture, GdkEventSequence* WXUNUSED(se
 
     // Save this point because the point obtained through gtk_gesture_get_bounding_box_center()
     // in the "end" signal is not a rotation center
-    data->m_lastGesturePoint = wxPoint(wxRound(x), wxRound(y));
+    data->m_lastGesturePoint = GestureClientPoint(win, x, y);
 
     win->GTKProcessEvent(event);
 }
@@ -6063,7 +6081,7 @@ rotate_gesture_callback(GtkGesture* gesture, gdouble WXUNUSED(angle), gdouble an
     wxRotateGestureEvent event(win->GetId());
 
     event.SetEventObject(win);
-    event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
+    event.SetPosition(GestureClientPoint(win, x, y));
     // angle is the absolute orientation of the two fingers, angle_delta is the angle relative to when the gesure started
     event.SetRotationAngle(angle_delta);
 
@@ -6072,7 +6090,7 @@ rotate_gesture_callback(GtkGesture* gesture, gdouble WXUNUSED(angle), gdouble an
 
     // Save this point because the point obtained through gtk_gesture_get_bounding_box_center()
     // in the "end" signal is not a rotation center
-    data->m_lastGesturePoint = wxPoint(wxRound(x), wxRound(y));
+    data->m_lastGesturePoint = GestureClientPoint(win, x, y);
 
     win->GTKProcessEvent(event);
 }
@@ -6112,7 +6130,7 @@ long_press_gesture_callback(GtkGesture* WXUNUSED(gesture), gdouble x, gdouble y,
     wxLongPressEvent event(win->GetId());
 
     event.SetEventObject(win);
-    event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
+    event.SetPosition(GestureClientPoint(win, x, y));
     event.SetGestureStart();
     event.SetGestureEnd();
 
@@ -6150,7 +6168,7 @@ wxEmitTwoFingerTapEvent(GdkEventTouch* gdk_event, wxWindow* win)
     double x = left + abs(lastX - gdk_event->x)/2;
     double y = up + abs(lastY - gdk_event->y)/2;
 
-    event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
+    event.SetPosition(GestureClientPoint(win, x, y));
     event.SetGestureStart();
     event.SetGestureEnd();
 
@@ -8647,14 +8665,14 @@ void WarpPointer(GdkWindow* window, int x, int y)
     // pointer, so just use the first one which has a pointer to warp.
     for ( const auto& seat : WLGlobals.seats )
     {
-        if ( seat.pointer && seat.lastEnterSerial )
+        if ( seat->pointer && seat->lastEnterSerial )
         {
             wp_pointer_warp_v1_warp_pointer(WLGlobals.pointer_warp.get(),
                 gdk_wayland_window_get_wl_surface(window),
-                seat.pointer.get(),
+                seat->pointer.get(),
                 wl_fixed_from_int(x),
                 wl_fixed_from_int(y),
-                seat.lastEnterSerial
+                seat->lastEnterSerial
             );
         }
     }
@@ -8823,7 +8841,18 @@ void wxWindowGTK::Refresh(bool WXUNUSED(eraseBackground),
                 GdkRectangle r =
                     { rect->x, rect->y, rect->width, rect->height };
                 if (GetLayoutDirection() == wxLayout_RightToLeft)
-                    r.x = gtk_widget_get_width(m_wxwindow) - r.x - r.width;
+                {
+                    int w = 0;
+                    DoGetClientSize(&w, nullptr);
+                    r.x = w - r.x - r.width;
+                }
+
+                // The pizza works in its own coordinates, in which the client
+                // area starts inside the border.
+                GtkBorder border;
+                pizza->get_border(border);
+                r.x += border.left;
+                r.y += border.top;
                 pizza->invalidate(&r);
             }
             else
@@ -8995,21 +9024,27 @@ void wxWindowGTK::GTKDrawBorder(cairo_t* cr)
         //TODO: wxBORDER_RAISED and wxBORDER_SUNKEN are not distinguished,
         //      matching what the GTK3 code did.
 
-        // The GTK+ 3 code drew an entry's frame and nothing else, through
-        // gtk_render_frame(). GTK4 has no way to draw one part of a widget's
-        // style; what it can do is snapshot the whole widget, which
-        // wxRendererNative::DrawTextCtrl() now does. Keeping only the ring the
-        // border occupies keeps the entry's background out of the window's
-        // interior, which leaves exactly the frame the GTK+ 3 code drew.
+        // GTK4 has no way to draw just the frame of a widget's style, as
+        // gtk_render_frame() did; what it can do is snapshot the whole
+        // widget. Keeping only the ring the border occupies keeps anything
+        // else the widget draws out of the window's interior.
+        //
+        // The ring is what wxPizza::get_border() reserved, so the frame never
+        // covers the window's contents.
         GtkBorder border;
-        wxGTKGetStyleMetrics(wxGTKPrivate::GetEntryWidget(), nullptr, &border);
+        WX_PIZZA(m_wxwindow)->get_border(border);
 
         wxGTKDrawBorderRing(cr, w, h, border, [&]()
         {
-            wxGTKCairoDC dc(cr, static_cast<wxWindow*>(this),
-                            GetLayoutDirection());
-            wxRendererNative::Get().DrawTextCtrl(this, dc,
-                                                 wxRect(0, 0, w, h));
+            if ( !wxGTKDrawFramedScrolledWindow(static_cast<wxWindow*>(this),
+                                                cr, wxRect(0, 0, w, h)) )
+            {
+                // Not hostable right now: fall back to the generic frame.
+                wxGTKCairoDC dc(cr, static_cast<wxWindow*>(this),
+                                GetLayoutDirection());
+                wxRendererNative::GetGeneric().DrawTextCtrl(
+                    this, dc, wxRect(0, 0, w, h));
+            }
         });
     }
 
@@ -9034,10 +9069,14 @@ void wxWindowGTK::GTKSendPaintEvents(const GdkRegion* region)
     // clips the context to what wx invalidated before calling this, so the
     // clip extents below are the update region just as under GTK+ 3. See
     // docs/gtk/gtk4-phase4-paint-model-design.md section 3.
+    //
+    // wxPizza::send_paint_events() has already moved the origin to the client
+    // area, so that is what is mirrored.
     if (GetLayoutDirection() == wxLayout_RightToLeft)
     {
         // wxDC is mirrored for RTL
-        const int w = gtk_widget_get_width(m_wxwindow);
+        int w = 0;
+        DoGetClientSize(&w, nullptr);
         cairo_translate(cr, w, 0);
         cairo_scale(cr, -1, 1);
     }
@@ -9253,19 +9292,6 @@ void wxWindowGTK::GTKSendPaintEvents(const GdkRegion* region)
 #endif
     }
 #endif // wxGTK_HAS_COMPOSITING_SUPPORT
-
-#if defined(__WXGTK4__) && !defined(__WXUNIVERSAL__)
-    // GTK3 painted the border from a handler on the *parent's* draw signal,
-    // connected with connect_after so it overlaid the child's content. GTK4
-    // has neither that signal nor a parent window to distinguish, so wx paints
-    // it here: same "after the content" ordering, with coordinates becoming
-    // child-relative, which works out because the stroke always fell just
-    // inside the child's own bounds anyway.
-    //
-    // This also restores the BORDER_STYLES rendering that went missing when
-    // wxPizza became windowless (status update 8).
-    GTKDrawBorder(cr);
-#endif
 
     m_clipPaintRegion = false;
 #ifdef __WXGTK3__
@@ -10257,6 +10283,16 @@ void wxWindowGTK::SetDropTarget( wxDropTarget *dropTarget )
 
 #endif // wxUSE_DRAG_AND_DROP
 
+#ifdef __WXGTK4__
+GtkBorder wxGTKImpl::wxGTKGetClientBorder(const wxWindowGTK* win)
+{
+    GtkBorder border = { 0, 0, 0, 0 };
+    if ( win->m_wxwindow && WX_IS_PIZZA(win->m_wxwindow) )
+        WX_PIZZA(win->m_wxwindow)->get_border(border);
+    return border;
+}
+#endif // __WXGTK4__
+
 GtkWidget* wxWindowGTK::GetConnectWidget() const
 {
     return m_wxwindow ? m_wxwindow : m_widget;
@@ -10791,10 +10827,7 @@ void wxGetMousePosition(int* x, int* y)
         if (y) *y = gint(dy);
     }
 #elif defined(__WXGTK3__)
-    wxGCC_WARNING_SUPPRESS(deprecated-declarations)
-    GdkDeviceManager* manager = gdk_display_get_device_manager(display);
-    GdkDevice* device = gdk_device_manager_get_client_pointer(manager);
-    wxGCC_WARNING_RESTORE()
+    GdkDevice* device = wx_get_gdk_device_from_display(display);
     gdk_device_get_position(device, nullptr, x, y);
 #else
     gdk_display_get_pointer(display, nullptr, x, y, nullptr);

@@ -32,9 +32,23 @@
     #include "wx/msw/printdlg.h"
 #endif
 
+#ifdef wxHAS_VIRTUAL_FILE_DATA_OBJECT
+    #include "wx/datetime.h"
+    #include "wx/file.h"
+    #include "wx/filename.h"
+    #include "wx/stream.h"
+
+    #include "wx/msw/wrapshl.h"
+
+    #include "testfile.h"
+
+    #include <vector>
+#endif // wxHAS_VIRTUAL_FILE_DATA_OBJECT
+
 #include "asserthelper.h"
 #include "waitfor.h"
 
+#include <functional>
 #include <memory>
 
 // gcc 16.x gives many bogus warnings about array subscripts being out of
@@ -89,6 +103,218 @@ TEST_CASE("GUI::TextDataObject", "[guifuncs][clipboard]")
     CHECK( dobj2.GetText() == text );
 }
 
+#ifdef __WXGTK4__
+
+#include "wx/scopeguard.h"
+#include "wx/stopwatch.h"
+#include "wx/gtk/private/wrapgtk.h"
+
+// A clipboard owner under the test's control: it either answers a read with
+// "hello" or never answers at all, as a hung application would. While the
+// read waits, it also runs gs_duringRead, standing in for the user.
+namespace
+{
+
+bool gs_providerStalls = false;
+GTask* gs_stalledWrite = nullptr;
+int gs_writesStarted = 0;
+std::function<void()> gs_duringRead;
+
+} // anonymous namespace
+
+extern "C" {
+
+typedef struct { GdkContentProvider parent; } WxTestProvider;
+typedef struct { GdkContentProviderClass parent_class; } WxTestProviderClass;
+
+}
+
+G_DEFINE_TYPE(WxTestProvider, wx_test_provider, GDK_TYPE_CONTENT_PROVIDER)
+
+static GdkContentFormats* wx_test_provider_ref_formats(GdkContentProvider*)
+{
+    static const char* mimes[] = { "text/plain;charset=utf-8" };
+    return gdk_content_formats_new(mimes, 1);
+}
+
+static void
+wx_test_provider_write_async(GdkContentProvider* provider,
+                             const char*,
+                             GOutputStream* stream,
+                             int,
+                             GCancellable* cancellable,
+                             GAsyncReadyCallback callback,
+                             gpointer data)
+{
+    gs_writesStarted++;
+    if ( gs_duringRead )
+        gs_duringRead();
+
+    GTask* const task = g_task_new(provider, cancellable, callback, data);
+
+    if ( gs_providerStalls )
+    {
+        gs_stalledWrite = task;
+        return;
+    }
+
+    // Asynchronously, as the reader runs on this same thread, and closing
+    // the stream at the end, as the reader waits for end of stream.
+    GInputStream* const source =
+        g_memory_input_stream_new_from_data("hello", 5, nullptr);
+    g_output_stream_splice_async(
+        stream, source, G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET,
+        G_PRIORITY_DEFAULT, cancellable,
+        [](GObject* out, GAsyncResult* res, gpointer data)
+        {
+            GTask* const task = static_cast<GTask*>(data);
+            g_task_return_boolean(task,
+                g_output_stream_splice_finish(G_OUTPUT_STREAM(out), res,
+                                              nullptr) == 5);
+            g_object_unref(task);
+        },
+        task);
+    g_object_unref(source);
+}
+
+static gboolean
+wx_test_provider_write_finish(GdkContentProvider*,
+                              GAsyncResult* result,
+                              GError** error)
+{
+    return g_task_propagate_boolean(G_TASK(result), error);
+}
+
+static void wx_test_provider_class_init(WxTestProviderClass* klass)
+{
+    GdkContentProviderClass* const c = GDK_CONTENT_PROVIDER_CLASS(klass);
+    c->ref_formats = wx_test_provider_ref_formats;
+    c->write_mime_type_async = wx_test_provider_write_async;
+    c->write_mime_type_finish = wx_test_provider_write_finish;
+}
+
+static void wx_test_provider_init(WxTestProvider*)
+{
+}
+
+// Another application owning the clipboard may be slow or hung, and while
+// GetData() waits for it nothing else can run normally. It must give up after
+// a while.
+TEST_CASE("wxClipboard::ReadFromHungOwner", "[guifuncs][clipboard][gtk]")
+{
+    GdkClipboard* const clipboard =
+        gdk_display_get_clipboard(gdk_display_get_default());
+
+    const auto offer = [clipboard](bool stalls)
+    {
+        gs_providerStalls = stalls;
+        gs_writesStarted = 0;
+
+        GdkContentProvider* const provider = GDK_CONTENT_PROVIDER(
+            g_object_new(wx_test_provider_get_type(), nullptr));
+        REQUIRE( gdk_clipboard_set_content(clipboard, provider) );
+        g_object_unref(provider);
+    };
+
+    wxClipboardLocker lockClip;
+
+    // The control: an owner that answers is read, so the provider really is
+    // what GetData() reads from below.
+    offer(false);
+    {
+        wxTextDataObject text;
+        CHECK( wxTheClipboard->GetData(text) );
+        CHECK( text.GetText() == "hello" );
+        CHECK( gs_writesStarted == 1 );
+    }
+
+    offer(true);
+    {
+        wxTextDataObject text;
+        wxStopWatch sw;
+        CHECK_FALSE( wxTheClipboard->GetData(text) );
+        const long elapsed = sw.Time();
+
+        CHECK( gs_writesStarted == 1 );
+        CHECK( elapsed >= 4000 );
+        CHECK( elapsed < 15000 );
+    }
+
+    if ( gs_stalledWrite )
+    {
+        g_task_return_new_error(gs_stalledWrite, G_IO_ERROR,
+                                G_IO_ERROR_CANCELLED, "test is over");
+        g_object_unref(gs_stalledWrite);
+        gs_stalledWrite = nullptr;
+    }
+
+    gdk_clipboard_set_content(clipboard, nullptr);
+    YieldForAWhile();
+}
+
+// The user may click or type while GetData() waits for the clipboard owner,
+// and the handlers must not run in the middle of it.
+TEST_CASE("wxClipboard::InputDuringRead", "[guifuncs][clipboard][gtk]")
+{
+    GdkClipboard* const clipboard =
+        gdk_display_get_clipboard(gdk_display_get_default());
+
+    // A bare handler rather than a control, so that nothing is left behind
+    // for later tests: the filter sees every event processed on this thread.
+    wxEvtHandler handler;
+
+    int clicks = 0,
+        keys = 0;
+    handler.Bind(wxEVT_BUTTON, [&clicks](wxCommandEvent&) { clicks++; });
+    handler.Bind(wxEVT_KEY_DOWN, [&keys](wxKeyEvent&) { keys++; });
+
+    const auto userActs = [&handler]()
+    {
+        wxCommandEvent click(wxEVT_BUTTON);
+        handler.ProcessEvent(click);
+
+        wxKeyEvent key(wxEVT_KEY_DOWN);
+        handler.ProcessEvent(key);
+    };
+
+    // The control: outside a read, the same events do reach the handlers.
+    userActs();
+    CHECK( clicks == 1 );
+    CHECK( keys == 1 );
+
+    gs_providerStalls = false;
+    gs_writesStarted = 0;
+    gs_duringRead = userActs;
+    wxON_BLOCK_EXIT_SET(gs_duringRead, std::function<void()>());
+
+    GdkContentProvider* const provider = GDK_CONTENT_PROVIDER(
+        g_object_new(wx_test_provider_get_type(), nullptr));
+    REQUIRE( gdk_clipboard_set_content(clipboard, provider) );
+    g_object_unref(provider);
+
+    {
+        wxClipboardLocker lockClip;
+        wxTextDataObject text;
+        CHECK( wxTheClipboard->GetData(text) );
+        CHECK( text.GetText() == "hello" );
+    }
+
+    // The read happened, and what was done during it went nowhere.
+    CHECK( gs_writesStarted == 1 );
+    CHECK( clicks == 1 );
+    CHECK( keys == 1 );
+
+    // And once it is over, input is handled again.
+    userActs();
+    CHECK( clicks == 2 );
+    CHECK( keys == 2 );
+
+    gdk_clipboard_set_content(clipboard, nullptr);
+    YieldForAWhile();
+}
+
+#endif // __WXGTK4__
+
 TEST_CASE("GUI::URLDataObject", "[guifuncs][clipboard]")
 {
     // this tests for buffer overflow, see #11102
@@ -104,7 +330,99 @@ TEST_CASE("GUI::URLDataObject", "[guifuncs][clipboard]")
     wxURLDataObject dobj2;
     REQUIRE( wxTheClipboard->GetData(dobj2) );
     CHECK( dobj2.GetURL() == url );
+
+#ifdef __WXGTK__
+    // This corresponds to "text/uri-list" used by wxURLDataObject in wxGTK.
+    const wxDataFormat formatURIList(wxDF_FILENAME);
+
+    // The data must not include the trailing NUL.
+    wxURLDataObject dobjURL(url);
+    REQUIRE( dobjURL.GetDataSize(formatURIList) == strlen(url) );
+
+    // When getting the data, comments must be skipped, but all URIs kept and
+    // not decoded.
+    const std::string uri = "https://example.org/a%20b/%C3%BC?q=%25";
+
+    const auto setURIList = [&](const std::string& data)
+    {
+        INFO( "Data: \"" << data << "\"" );
+
+        REQUIRE( dobjURL.SetData(formatURIList, data.length(), data.c_str()) );
+        return dobjURL.GetURL();
+    };
+
+    CHECK( setURIList(uri) == uri );
+    CHECK( setURIList(uri + '\0') == uri );
+    CHECK( setURIList(uri + "\n") == uri );
+    CHECK( setURIList(uri + "\r\n") == uri );
+    CHECK( setURIList("# comment\r\n" + uri + "\r\n") == uri );
+    CHECK( setURIList("#\n" + uri + "\n# another one") == uri );
+    CHECK( setURIList(uri + "\r\n# comment\r\nhttps://other/\r\n") ==
+           uri + "\r\nhttps://other/" );
+    CHECK( setURIList("# only a comment\r\n") == "" );
+
+    // Characters not allowed in URIs must be encoded, but the existing escapes
+    // must be preserved (notice that wxURI uses lower case hex digits for the
+    // escapes it adds).
+    const auto getURIList = [&](const wxString& url)
+    {
+        INFO( "URL: \"" << url << "\"" );
+
+        dobjURL.SetURL(url);
+
+        std::string buf(dobjURL.GetDataSize(formatURIList), '\0');
+        REQUIRE( dobjURL.GetDataHere(formatURIList, &buf[0]) );
+        return buf;
+    };
+
+    const wxString iri = wxString::FromUTF8("https://example.org/a b/\xc3\xbc?q=%25");
+    const std::string uriEncoded = "https://example.org/a%20b/%c3%bc?q=%25";
+    CHECK( getURIList(iri) == uriEncoded );
+    CHECK( dobjURL.GetURL() == iri );
+    CHECK( getURIList(uri) == uri );
+
+    // Multiple URIs must be encoded separately and remain separated by the
+    // same line breaks.
+    CHECK( getURIList(iri + "\r\nhttps://other/x y") ==
+           uriEncoded + "\r\nhttps://other/x%20y" );
+    CHECK( getURIList(iri + "\nhttps://other/") == uriEncoded + "\nhttps://other/" );
+
+    // And the strings which can't be parsed as URIs must be kept unchanged.
+    CHECK( getURIList("http://host:abc/x y") == "http://host:abc/x y" );
+#endif // __WXGTK__
 }
+
+#ifdef __WXGTK__
+
+TEST_CASE("GUI::FileDataObject", "[guifuncs][clipboard]")
+{
+    wxFileDataObject* const dobj = new wxFileDataObject();
+    dobj->AddFile("/tmp/foo bar.txt");
+    dobj->AddFile("/tmp/baz.txt");
+
+    // The data must not include the trailing NUL.
+    const std::string
+        data("file:///tmp/foo%20bar.txt\r\nfile:///tmp/baz.txt\r\n");
+    REQUIRE( dobj->GetDataSize() == data.length() );
+
+    std::string buf(data.length(), '\0');
+    REQUIRE( dobj->GetDataHere(&buf[0]) );
+    CHECK( buf == data );
+
+    wxClipboardLocker lockClip;
+    CHECK( wxTheClipboard->SetData(dobj) );
+    wxTheClipboard->Flush();
+
+    wxFileDataObject dobj2;
+    REQUIRE( wxTheClipboard->GetData(dobj2) );
+
+    const wxArrayString& files = dobj2.GetFilenames();
+    REQUIRE( files.size() == 2 );
+    CHECK( files[0] == "/tmp/foo bar.txt" );
+    CHECK( files[1] == "/tmp/baz.txt" );
+}
+
+#endif // __WXGTK__
 
 TEST_CASE("GUI::HTMLDataObject", "[guifuncs][clipboard]")
 {
@@ -121,6 +439,192 @@ TEST_CASE("GUI::HTMLDataObject", "[guifuncs][clipboard]")
     REQUIRE( wxTheClipboard->GetData(dobj2) );
     CHECK( dobj2.GetHTML() == text );
 }
+
+#ifdef wxHAS_VIRTUAL_FILE_DATA_OBJECT
+
+TEST_CASE("GUI::VirtualFileDataObject", "[guifuncs][clipboard]")
+{
+    // Create the descriptor for a file, the directory containing it and an
+    // item with an invalid name, which should be ignored.
+    const size_t count = 3;
+    std::vector<char>
+        buf(sizeof(UINT) + count*sizeof(FILEDESCRIPTORW));
+    FILEGROUPDESCRIPTORW* const
+        fgd = reinterpret_cast<FILEGROUPDESCRIPTORW*>(buf.data());
+    fgd->cItems = count;
+
+    const char contents[] = "Hello, virtual world!";
+    const DWORD size = sizeof(contents) - 1;
+    const wxDateTime mtime(1, wxDateTime::Feb, 2020, 12, 34, 56, 789);
+
+    FILEDESCRIPTORW& file = fgd->fgd[0];
+    file.dwFlags = FD_FILESIZE | FD_WRITESTIME;
+    file.nFileSizeLow = size;
+    REQUIRE( mtime.GetAsMSWFileTime(&file.ftLastWriteTime) );
+    wxStrcpy(file.cFileName, L"dir\\file.txt");
+
+    FILEDESCRIPTORW& dir = fgd->fgd[1];
+    dir.dwFlags = FD_ATTRIBUTES;
+    dir.dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
+    wxStrcpy(dir.cFileName, L"dir");
+
+    wxStrcpy(fgd->fgd[2].cFileName, L"..\\evil.txt");
+
+    // Note that wx data objects ignore the item index, so we can only provide
+    // the contents of the first item, but this is enough for testing.
+    wxDataObjectComposite* const source = new wxDataObjectComposite;
+
+    wxCustomDataObject* const descriptor =
+        new wxCustomDataObject(CFSTR_FILEDESCRIPTORW);
+    descriptor->SetData(buf.size(), buf.data());
+    source->Add(descriptor);
+
+    wxCustomDataObject* const fileContents =
+        new wxCustomDataObject(CFSTR_FILECONTENTS);
+    fileContents->SetData(size, contents);
+    source->Add(fileContents);
+
+    // Don't call Flush() here, as this would render the data on the clipboard
+    // without the item index and the file contents couldn't be retrieved.
+    wxClipboardLocker lockClip;
+    REQUIRE( wxTheClipboard->SetData(source) );
+
+    wxVirtualFileDataObject data;
+    REQUIRE( wxTheClipboard->GetData(data) );
+
+    REQUIRE( data.GetCount() == 2 );
+
+    CHECK( data.GetName(0) == "dir\\file.txt" );
+    CHECK( !data.IsDir(0) );
+    CHECK( data.GetSize(0) == size );
+    CHECK( data.GetModificationTime(0) == mtime );
+
+    CHECK( data.GetName(1) == "dir" );
+    CHECK( data.IsDir(1) );
+    CHECK( data.GetSize(1) == wxInvalidOffset );
+    CHECK( !data.GetModificationTime(1).IsValid() );
+
+    std::unique_ptr<wxInputStream> stream = data.OpenStream(0);
+    REQUIRE( stream );
+
+    char readBuf[256];
+    stream->Read(readBuf, sizeof(readBuf));
+    CHECK( std::string(readBuf, stream->LastRead()) == contents );
+
+    CHECK( !data.OpenStream(1) );
+
+    TempDir tempDir("wxvfdo");
+    tempDir.RequireOk();
+
+    const std::vector<wxString> paths = data.SaveAll(tempDir.GetName());
+    REQUIRE( paths.size() == 1 );
+    CHECK( paths[0] == tempDir.GetName() + "\\dir" );
+
+    const wxString savedFile = paths[0] + "\\file.txt";
+    wxFile f(savedFile);
+    REQUIRE( f.IsOpened() );
+
+    const ssize_t savedLen = f.Read(readBuf, sizeof(readBuf));
+    REQUIRE( savedLen >= 0 );
+    CHECK( std::string(readBuf, savedLen) == contents );
+
+    CHECK( wxFileName(savedFile).GetModificationTime() == mtime );
+    f.Close();
+
+    const std::vector<wxString> tempPaths = data.SaveAllToTempDir();
+    REQUIRE( tempPaths.size() == 1 );
+    CHECK( wxFileExists(tempPaths[0] + "\\file.txt") );
+
+    const wxString tempDir2 = wxFileName(tempPaths[0]).GetPath();
+    CHECK( tempDir2.StartsWith(wxFileName::GetTempDir()) );
+
+    // Check that another call creates a different directory.
+    const std::vector<wxString> tempPaths2 = data.SaveAllToTempDir();
+    REQUIRE( tempPaths2.size() == 1 );
+    CHECK( wxFileExists(tempPaths2[0] + "\\file.txt") );
+    CHECK( tempPaths2[0] != tempPaths[0] );
+
+    CHECK( data.DeleteAllTempFiles() );
+    CHECK( !wxDirExists(tempDir2) );
+    CHECK( !wxDirExists(wxFileName(tempPaths2[0]).GetPath()) );
+}
+
+TEST_CASE("GUI::VirtualFileDataObject::SaveError", "[guifuncs][clipboard]")
+{
+    // Create the descriptor for a directory and a file inside it, but don't
+    // provide the file contents, so that saving the directory succeeds but
+    // saving the file fails.
+    const size_t count = 2;
+    std::vector<char>
+        buf(sizeof(UINT) + count*sizeof(FILEDESCRIPTORW));
+    FILEGROUPDESCRIPTORW* const
+        fgd = reinterpret_cast<FILEGROUPDESCRIPTORW*>(buf.data());
+    fgd->cItems = count;
+
+    FILEDESCRIPTORW& dir = fgd->fgd[0];
+    dir.dwFlags = FD_ATTRIBUTES;
+    dir.dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
+    wxStrcpy(dir.cFileName, L"dir");
+
+    wxStrcpy(fgd->fgd[1].cFileName, L"dir\\file.txt");
+
+    wxCustomDataObject* const descriptor =
+        new wxCustomDataObject(CFSTR_FILEDESCRIPTORW);
+    descriptor->SetData(buf.size(), buf.data());
+
+    wxClipboardLocker lockClip;
+    REQUIRE( wxTheClipboard->SetData(descriptor) );
+
+    wxVirtualFileDataObject data;
+    REQUIRE( wxTheClipboard->GetData(data) );
+    REQUIRE( data.GetCount() == 2 );
+
+    TempDir tempDir("wxvfdo");
+    tempDir.RequireOk();
+
+    const wxString base = tempDir.GetName() + "\\";
+
+    wxLogNull noLog;
+
+    SECTION("SaveTo")
+    {
+        // All the parent directories created by SaveTo() must be removed.
+        CHECK( !data.SaveTo(1, base + "new\\sub\\file.txt") );
+        CHECK( !wxDirExists(base + "new") );
+
+        // But the existing ones must be left alone.
+        REQUIRE( wxMkdir(base + "existing") );
+        CHECK( !data.SaveTo(1, base + "existing\\file.txt") );
+        CHECK( wxDirExists(base + "existing") );
+        CHECK( !wxFileExists(base + "existing\\file.txt") );
+    }
+
+    SECTION("SaveAll")
+    {
+        // The directory saved before the error occurred must be removed and
+        // so must be the target directory itself, as it didn't exist before.
+        CHECK( data.SaveAll(base + "new").empty() );
+        CHECK( !wxDirExists(base + "new") );
+
+        // But not the existing target directory.
+        CHECK( data.SaveAll(tempDir.GetName()).empty() );
+        CHECK( wxDirExists(tempDir.GetName()) );
+        CHECK( !wxDirExists(base + "dir") );
+
+        // Nor the existing subdirectory.
+        REQUIRE( wxMkdir(base + "dir") );
+        CHECK( data.SaveAll(tempDir.GetName()).empty() );
+        CHECK( wxDirExists(base + "dir") );
+        CHECK( !wxFileExists(base + "dir\\file.txt") );
+    }
+
+    SECTION("SaveAllToTempDir")
+    {
+        CHECK( data.SaveAllToTempDir().empty() );
+    }
+}
+
+#endif // wxHAS_VIRTUAL_FILE_DATA_OBJECT
 
 // This disabled by default test allows to check that we retrieve HTML data
 // from the system clipboard correctly.

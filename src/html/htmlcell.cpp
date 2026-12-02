@@ -77,6 +77,7 @@ GetSelectedTextBgColour(const wxColour& WXUNUSED(clr))
 //-----------------------------------------------------------------------------
 
 wxIMPLEMENT_ABSTRACT_CLASS(wxHtmlCell, wxObject);
+wxIMPLEMENT_CLASS(wxHtmlLinkInfo, wxObject);
 
 wxHtmlCell::~wxHtmlCell()
 {
@@ -600,6 +601,8 @@ wxString wxHtmlWordCell::ConvertToText(wxHtmlSelection *s) const
     return GetAllAsText();
 }
 
+wxIMPLEMENT_CLASS(wxHtmlWordWithTabsCell, wxHtmlWordCell);
+
 wxString wxHtmlWordWithTabsCell::GetAllAsText() const
 {
     return m_wordOrig;
@@ -765,16 +768,20 @@ void wxHtmlContainerCell::Layout(int w)
 {
     wxHtmlCell::Layout(w);
 
-    if (m_LastLayout == w)
-        return;
-    m_LastLayout = w;
-
     // VS: Any attempt to layout with negative or zero width leads to hell,
     // but we can't ignore such attempts completely, since it sometimes
     // happen (e.g. when trying how small a table can be), so use at least one
     // pixel width, this will at least give us the correct height sometimes.
+    //
+    // Note that this must be done before checking m_LastLayout, as its
+    // initial value is -1 and so the check below would skip the layout of a
+    // never laid out cell if we were called with w == -1.
     if (w < 1)
         w = 1;
+
+    if (m_LastLayout == w)
+        return;
+    m_LastLayout = w;
 
     wxHtmlCell *nextCell;
     long xpos = 0, ypos = m_IndentTop;
@@ -1619,7 +1626,7 @@ void wxHtmlWidgetCell::Draw(wxDC& WXUNUSED(dc),
                             int WXUNUSED(view_y1), int WXUNUSED(view_y2),
                             wxHtmlRenderingInfo& WXUNUSED(info))
 {
-    int absx = 0, absy = 0, stx, sty;
+    int absx = 0, absy = 0, scrx, scry;
     wxHtmlCell *c = this;
 
     while (c)
@@ -1634,10 +1641,8 @@ void wxHtmlWidgetCell::Draw(wxDC& WXUNUSED(dc),
     wxCHECK_RET( scrolwin,
                  wxT("widget cells can only be placed in wxHtmlWindow") );
 
-    scrolwin->GetViewStart(&stx, &sty);
-    m_Wnd->SetSize(absx - wxHTML_SCROLL_STEP * stx,
-                   absy  - wxHTML_SCROLL_STEP * sty,
-                   m_Width, m_Height);
+    scrolwin->CalcScrolledPosition(absx, absy, &scrx, &scry);
+    m_Wnd->SetSize(scrx, scry, m_Width, m_Height);
 }
 
 
@@ -1646,7 +1651,7 @@ void wxHtmlWidgetCell::DrawInvisible(wxDC& WXUNUSED(dc),
                                      int WXUNUSED(x), int WXUNUSED(y),
                                      wxHtmlRenderingInfo& WXUNUSED(info))
 {
-    int absx = 0, absy = 0, stx, sty;
+    int absx = 0, absy = 0, scrx, scry;
     wxHtmlCell *c = this;
 
     while (c)
@@ -1656,8 +1661,8 @@ void wxHtmlWidgetCell::DrawInvisible(wxDC& WXUNUSED(dc),
         c = c->GetParent();
     }
 
-    ((wxScrolledWindow*)(m_Wnd->GetParent()))->GetViewStart(&stx, &sty);
-    m_Wnd->SetSize(absx - wxHTML_SCROLL_STEP * stx, absy  - wxHTML_SCROLL_STEP * sty, m_Width, m_Height);
+    ((wxScrolledWindow*)(m_Wnd->GetParent()))->CalcScrolledPosition(absx, absy, &scrx, &scry);
+    m_Wnd->SetSize(scrx, scry, m_Width, m_Height);
 }
 
 

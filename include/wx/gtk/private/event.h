@@ -31,6 +31,13 @@
     // to detect it incorrectly. Hence the following #define, which causes
     // m_metaDown to be always set to false.
     #define GDK_META_MASK 0
+
+    // The current recommendation for legacy versions of GTK+ is to fallback
+    // to Mod4 when an explicit definition for Super is not available.
+    // This matches typical X11 mapping for this key.
+    #ifndef GDK_SUPER_MASK
+        #define GDK_SUPER_MASK GDK_MOD4_MASK
+    #endif
 #endif
 
 namespace wxGTKImpl
@@ -83,6 +90,10 @@ inline bool GetEventPosition(GdkEvent* gdk_event,
 // already relative to the widget they're attached to, so those are passed in
 // here rather than extracted from the event: that is both more accurate and
 // avoids the surface-to-widget translation entirely.
+// The border between the widget a window's events are connected to and its
+// client area, all zero for a window without one.
+GtkBorder wxGTKGetClientBorder(const wxWindowGTK* win);
+
 inline void InitMouseEvent(wxWindowGTK *win,
                            wxMouseEvent& event,
                            GdkEvent *gdk_event,
@@ -100,16 +111,19 @@ inline void InitMouseEvent(wxWindowGTK *win,
     event.m_shiftDown = (state & GDK_SHIFT_MASK) != 0;
     event.m_controlDown = (state & GDK_CONTROL_MASK) != 0;
     event.m_altDown = (state & GDK_ALT_MASK) != 0;
-    event.m_metaDown = (state & GDK_META_MASK) != 0;
+    event.m_metaDown = (state & (GDK_META_MASK | GDK_SUPER_MASK)) != 0;
     event.m_leftDown = (state & GDK_BUTTON1_MASK) != 0;
     event.m_middleDown = (state & GDK_BUTTON2_MASK) != 0;
     event.m_rightDown = (state & GDK_BUTTON3_MASK) != 0;
     event.m_aux1Down = (state & GDK_BUTTON4_MASK) != 0;
     event.m_aux2Down = (state & GDK_BUTTON5_MASK) != 0;
 
+    // GTK+ 3 delivered these relative to a GdkWindow already inset by the
+    // border; GTK4 delivers them relative to the whole widget.
+    const GtkBorder border = wxGTKGetClientBorder(win);
     const wxPoint pt = win->GetClientAreaOrigin();
-    event.m_x = wxRound(x) - pt.x;
-    event.m_y = wxRound(y) - pt.y;
+    event.m_x = wxRound(x) - pt.x - border.left;
+    event.m_y = wxRound(y) - pt.y - border.top;
 
     // Note that the GTK+ 3 version has an extra correction here for no-window
     // widgets owning a GdkWindow covering part of their area. That can't
@@ -117,11 +131,10 @@ inline void InitMouseEvent(wxWindowGTK *win,
 
     if (win->GetLayoutDirection() == wxLayout_RightToLeft)
     {
-        // origin in the upper right corner
+        // origin in the upper right corner of the client area
         GtkAllocation a;
         gtk_widget_get_allocation(win->m_wxwindow ? win->m_wxwindow : win->m_widget, &a);
-        int window_width = a.width;
-        event.m_x = window_width - event.m_x;
+        event.m_x = a.width - border.left - border.right - event.m_x;
     }
 
     event.SetEventObject( win );
@@ -140,7 +153,7 @@ template<typename T> void InitMouseEvent(wxWindowGTK *win,
     event.m_shiftDown = (gdk_event->state & GDK_SHIFT_MASK) != 0;
     event.m_controlDown = (gdk_event->state & GDK_CONTROL_MASK) != 0;
     event.m_altDown = (gdk_event->state & GDK_MOD1_MASK) != 0;
-    event.m_metaDown = (gdk_event->state & GDK_META_MASK) != 0;
+    event.m_metaDown = (gdk_event->state & (GDK_META_MASK | GDK_SUPER_MASK)) != 0;
     event.m_leftDown = (gdk_event->state & GDK_BUTTON1_MASK) != 0;
     event.m_middleDown = (gdk_event->state & GDK_BUTTON2_MASK) != 0;
     event.m_rightDown = (gdk_event->state & GDK_BUTTON3_MASK) != 0;

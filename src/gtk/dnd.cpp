@@ -27,6 +27,9 @@
 #include "wx/gtk/private/wrapgtk.h"
 #include "wx/gtk/private/gtk3-compat.h"
 #include "wx/gtk/private/backend.h"
+#ifdef __WXGTK4__
+    #include "wx/gtk/private/win_gtk.h"
+#endif
 
 //----------------------------------------------------------------------------
 // global data
@@ -415,6 +418,11 @@ static void target_drag_data_received( GtkWidget *WXUNUSED(widget),
 // wxDropTarget
 //----------------------------------------------------------------------------
 
+wxIMPLEMENT_CLASS(wxDropTarget, wxObject);
+// Defined here rather than next to the rest of wxDropSource because its
+// GTK4 and GTK3 implementations live in separate preprocessor branches.
+wxIMPLEMENT_CLASS(wxDropSource, wxObject);
+
 wxDropTarget::~wxDropTarget()
 {
 #ifdef __WXGTK4__
@@ -634,10 +642,28 @@ wx_drop_accept(GtkDropTargetAsync* target, GdkDrop* drop, gpointer)
     return ok;
 }
 
+// The drop target reports positions relative to the widget it is attached
+// to, while wx wants them in client coordinates, which start inside the
+// border of a window that has one.
+static void ToClient(GtkDropTargetAsync* target, double& x, double& y)
+{
+    GtkWidget* const widget =
+        gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(target));
+    if ( widget && WX_IS_PIZZA(widget) )
+    {
+        GtkBorder border;
+        WX_PIZZA(widget)->get_border(border);
+        x -= border.left;
+        y -= border.top;
+    }
+}
+
 static GdkDragAction
 wx_drop_enter(GtkDropTargetAsync* target, GdkDrop* drop,
               double x, double y, gpointer)
 {
+    ToClient(target, x, y);
+
     wxDropTarget* const dt = TargetFromController(GTK_EVENT_CONTROLLER(target));
     if ( !dt )
         return GdkDragAction(0);
@@ -657,6 +683,8 @@ static GdkDragAction
 wx_drop_motion(GtkDropTargetAsync* target, GdkDrop* drop,
                double x, double y, gpointer)
 {
+    ToClient(target, x, y);
+
     wxDropTarget* const dt = TargetFromController(GTK_EVENT_CONTROLLER(target));
     if ( !dt )
         return GdkDragAction(0);
@@ -687,6 +715,8 @@ static gboolean
 wx_drop_perform(GtkDropTargetAsync* target, GdkDrop* drop,
                 double x, double y, gpointer)
 {
+    ToClient(target, x, y);
+
     wxDropTarget* const dt = TargetFromController(GTK_EVENT_CONTROLLER(target));
     if ( !dt )
         return FALSE;
@@ -1393,6 +1423,7 @@ static gboolean wx_gtk_mouse_event(GtkWidget*, GdkEvent*, wxDropSource* source)
 // wxDropSource
 //---------------------------------------------------------------------------
 
+
 wxDropSource::wxDropSource(wxWindow *win,
                            const wxIcon &iconCopy,
                            const wxIcon &iconMove,
@@ -1633,9 +1664,10 @@ void wxDropSource::GTKConnectDragSignals()
         // Something can apparently go wrong under Wayland, and the
         // "drag-end" event never happens. This is a work-around to
         // at least allow DoDragDrop() to finish.
+        // Extraneous motion events have been seen at the start of the drag,
+        // so don't use motion events to end the drag.
         g_signal_connect(m_widget, "button-press-event", G_CALLBACK(wx_gtk_mouse_event), this);
         g_signal_connect(m_widget, "button-release-event", G_CALLBACK(wx_gtk_mouse_event), this);
-        g_signal_connect(m_widget, "motion-notify-event", G_CALLBACK(wx_gtk_mouse_event), this);
     }
 #endif
 }

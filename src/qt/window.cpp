@@ -51,6 +51,15 @@ inline QWidget* wxQtGetDrawingWidget(QAbstractScrollArea* qtContainer,
 
     return qtWidget;
 }
+
+void wxQtChangeRoleColour(QPalette::ColorRole role,
+                          QWidget* widget,
+                          const wxColour& colour)
+{
+    QPalette palette = widget->palette();
+    palette.setColor(role, colour.GetQColor());
+    widget->setPalette(palette);
+}
 }
 
 extern wxSize wxQtGetBestSize(QWidget* qtWidget)
@@ -494,9 +503,17 @@ void wxWindowQt::PostCreation(bool generic)
 //    SetWindowStyleFlag( style );
 //
 
-    // Set the default color so Paint Event default handler clears the DC:
-    wxWindowBase::SetBackgroundColour(wxColour(GetHandle()->palette().window().color()));
-    wxWindowBase::SetForegroundColour(wxColour(GetHandle()->palette().windowText().color()));
+    // Apply the colours set before the window creation, if any: note that we
+    // must not set them to the default colours here, as this would make them
+    // appear as if they were explicitly set, and GetDefaultAttributes() takes
+    // care of returning the default colours anyhow.
+    if ( QWidget* const widget = QtGetParentWidget() )
+    {
+        if ( m_backgroundColour.IsOk() )
+            wxQtChangeRoleColour(widget->backgroundRole(), widget, m_backgroundColour);
+        if ( m_foregroundColour.IsOk() )
+            wxQtChangeRoleColour(widget->foregroundRole(), widget, m_foregroundColour);
+    }
 
     GetHandle()->setFont( wxWindowBase::GetFont().GetHandle() );
 
@@ -1402,30 +1419,15 @@ bool wxWindowQt::SetTransparent(wxByte alpha)
 }
 
 
-namespace
-{
-
-void wxQtChangeRoleColour(QPalette::ColorRole role,
-                          QWidget* widget,
-                          const wxColour& colour)
-{
-    QPalette palette = widget->palette();
-    palette.setColor(role, colour.GetQColor());
-    widget->setPalette(palette);
-}
-
-} // anonymous namespace
-
 bool wxWindowQt::SetBackgroundColour(const wxColour& colour)
 {
     if ( !wxWindowBase::SetBackgroundColour(colour) )
         return false;
 
-    if ( colour.IsOk() )
-    {
-        QWidget *widget = QtGetParentWidget();
+    // Note that this function may be called before the window is created.
+    QWidget *widget = QtGetParentWidget();
+    if ( widget && colour.IsOk() )
         wxQtChangeRoleColour(widget->backgroundRole(), widget, colour);
-    }
 
     return true;
 }
@@ -1435,10 +1437,27 @@ bool wxWindowQt::SetForegroundColour(const wxColour& colour)
     if (!wxWindowBase::SetForegroundColour(colour))
         return false;
 
+    // Note that this function may be called before the window is created.
     QWidget *widget = QtGetParentWidget();
-    wxQtChangeRoleColour(widget->foregroundRole(), widget, colour);
+    if ( widget )
+        wxQtChangeRoleColour(widget->foregroundRole(), widget, colour);
 
     return true;
+}
+
+wxVisualAttributes wxWindowQt::GetDefaultAttributes() const
+{
+    wxVisualAttributes attrs = wxWindowBase::GetDefaultAttributes();
+
+    // Use the colours of the native widget, if it already exists.
+    if ( const QWidget* const widget = GetHandle() )
+    {
+        const QPalette& palette = widget->palette();
+        attrs.colFg = wxColour(palette.windowText().color());
+        attrs.colBg = wxColour(palette.window().color());
+    }
+
+    return attrs;
 }
 
 void wxWindowQt::SetDoubleBuffered(bool on)
@@ -1541,7 +1560,7 @@ bool wxWindowQt::QtHandlePaintEvent ( QWidget *handler, QPaintEvent *event )
                             break;
                         }
                         // Ensure DC is cleared if handler didn't and Qt will not do it
-                        if ( UseBgCol() && !GetHandle()->autoFillBackground() )
+                        if ( !GetHandle()->autoFillBackground() )
                         {
                             wxLogTrace(TRACE_QT_WINDOW, wxT("wxWindow::QtHandlePaintEvent %s clearing DC to %s"),
                                        GetName(), GetBackgroundColour().GetAsString()
@@ -1612,15 +1631,31 @@ bool wxWindowQt::QtHandleWheelEvent ( QWidget *WXUNUSED( handler ), QWheelEvent 
     wxMouseEvent e( wxEVT_MOUSEWHEEL );
 #if (QT_VERSION >= QT_VERSION_CHECK(5, 15, 0))
     QPoint qPt = event->position().toPoint();
-    wxMouseWheelAxis wheelAxis = event->angleDelta().y() > 0
-                               ? wxMOUSE_WHEEL_VERTICAL : wxMOUSE_WHEEL_HORIZONTAL;
-    int wheelRotation = wheelAxis == wxMOUSE_WHEEL_VERTICAL
-                      ? (event->angleDelta().y() / 8) : (event->angleDelta().x() / 8);
+
+    // Note that angleDelta() uses the same units as wxMouseEvent, i.e. 1/8 of
+    // degree, so we don't need to scale it, but positive horizontal values
+    // mean scrolling to the left in Qt, while they mean scrolling to the right
+    // in wx, so we do need to negate them.
+    const QPoint angleDelta = event->angleDelta();
+    wxMouseWheelAxis wheelAxis;
+    int wheelRotation;
+    if ( angleDelta.y() != 0 || angleDelta.x() == 0 )
+    {
+        wheelAxis = wxMOUSE_WHEEL_VERTICAL;
+        wheelRotation = angleDelta.y();
+    }
+    else
+    {
+        wheelAxis = wxMOUSE_WHEEL_HORIZONTAL;
+        wheelRotation = -angleDelta.x();
+    }
 #else
     QPoint qPt = event->pos();
     wxMouseWheelAxis wheelAxis = event->orientation() == Qt::Vertical
                                ? wxMOUSE_WHEEL_VERTICAL : wxMOUSE_WHEEL_HORIZONTAL;
     int wheelRotation = event->delta();
+    if ( wheelAxis == wxMOUSE_WHEEL_HORIZONTAL )
+        wheelRotation = -wheelRotation;
 #endif
     e.m_synthesized = event->source() != Qt::MouseEventSource::MouseEventNotSynthesized;
     e.SetPosition( wxQtConvertPoint( qPt ) );

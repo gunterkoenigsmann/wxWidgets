@@ -24,6 +24,9 @@
 #endif
 
 #include "wx/gtk/private.h"
+#ifdef __WXGTK4__
+    #include "wx/gtk/private/stylecontext.h"
+#endif
 
 // ----------------------------------------------------------------------------
 // wxGTKPrivate functions implementation
@@ -276,6 +279,32 @@ GtkWidget * GetRadioButtonWidget()
     }
 
     return s_button;
+}
+
+GtkWidget *GetScrolledWindowWidget()
+{
+    static GtkWidget *s_scrolled = nullptr;
+
+    if ( !s_scrolled )
+    {
+#ifdef __WXGTK4__
+        s_scrolled = wxGTKCreateFramedScrolledWindow();
+#else
+        s_scrolled = gtk_scrolled_window_new(nullptr, nullptr);
+#endif
+        g_object_add_weak_pointer(G_OBJECT(s_scrolled), (void**)&s_scrolled);
+
+#ifndef __WXGTK4__
+        // Without a shadow, scrolled window doesn't have any border.
+        gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(s_scrolled),
+                                            GTK_SHADOW_IN);
+#endif
+
+        AddToContainer(s_scrolled);
+        gtk_widget_realize(s_scrolled);
+    }
+
+    return s_scrolled;
 }
 
 GtkWidget* GetSplitterWidget(wxOrientation orient)

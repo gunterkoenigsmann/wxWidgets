@@ -30,6 +30,7 @@ set(TEST_GUI_SRC
     graphics/graphbitmap.cpp
     graphics/graphmatrix.cpp
     graphics/graphpath.cpp
+    graphics/iconbundle.cpp
     graphics/imagelist.cpp
     graphics/renderer.cpp
     graphics/screendc.cpp
@@ -112,6 +113,7 @@ set(TEST_GUI_SRC
     misc/guifuncs.cpp
     misc/selstoretest.cpp
     misc/garbage.cpp
+    misc/oleautomationobject.cpp
     misc/safearrayconverttest.cpp
     misc/settings.cpp
     misc/textwrap.cpp
