@@ -27,6 +27,9 @@
 #include "wx/gtk/private/wrapgtk.h"
 #include "wx/gtk/private/gtk3-compat.h"
 #include "wx/gtk/private/backend.h"
+#ifdef __WXGTK4__
+    #include "wx/gtk/private/win_gtk.h"
+#endif
 
 //----------------------------------------------------------------------------
 // global data
@@ -639,10 +642,28 @@ wx_drop_accept(GtkDropTargetAsync* target, GdkDrop* drop, gpointer)
     return ok;
 }
 
+// The drop target reports positions relative to the widget it is attached
+// to, while wx wants them in client coordinates, which start inside the
+// border of a window that has one.
+static void ToClient(GtkDropTargetAsync* target, double& x, double& y)
+{
+    GtkWidget* const widget =
+        gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(target));
+    if ( widget && WX_IS_PIZZA(widget) )
+    {
+        GtkBorder border;
+        WX_PIZZA(widget)->get_border(border);
+        x -= border.left;
+        y -= border.top;
+    }
+}
+
 static GdkDragAction
 wx_drop_enter(GtkDropTargetAsync* target, GdkDrop* drop,
               double x, double y, gpointer)
 {
+    ToClient(target, x, y);
+
     wxDropTarget* const dt = TargetFromController(GTK_EVENT_CONTROLLER(target));
     if ( !dt )
         return GdkDragAction(0);
@@ -662,6 +683,8 @@ static GdkDragAction
 wx_drop_motion(GtkDropTargetAsync* target, GdkDrop* drop,
                double x, double y, gpointer)
 {
+    ToClient(target, x, y);
+
     wxDropTarget* const dt = TargetFromController(GTK_EVENT_CONTROLLER(target));
     if ( !dt )
         return GdkDragAction(0);
@@ -692,6 +715,8 @@ static gboolean
 wx_drop_perform(GtkDropTargetAsync* target, GdkDrop* drop,
                 double x, double y, gpointer)
 {
+    ToClient(target, x, y);
+
     wxDropTarget* const dt = TargetFromController(GTK_EVENT_CONTROLLER(target));
     if ( !dt )
         return FALSE;

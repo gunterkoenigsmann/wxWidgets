@@ -563,6 +563,15 @@ wxGTKDrawThemedWidget(wxWindow* win,
     return drew;
 }
 
+bool wxGTKDrawFramedScrolledWindow(wxWindow* win, cairo_t* cr,
+                                   const wxRect& rect)
+{
+    static wxGTKScratchWidget s_scrolled(wxGTKCreateFramedScrolledWindow);
+
+    return wxGTKDrawThemedWidget(win, s_scrolled, cr, rect,
+                                 GTK_STATE_FLAG_NORMAL);
+}
+
 #endif // __WXGTK4__
 
 // ----------------------------------------------------------------------------

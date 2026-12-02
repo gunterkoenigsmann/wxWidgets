@@ -209,10 +209,7 @@ WXDLLIMPEXP_CORE GtkWidget *GetHeaderButtonWidget();
 #endif
 WXDLLIMPEXP_CORE GtkWidget *GetNotebookWidget();
 WXDLLIMPEXP_CORE GtkWidget *GetRadioButtonWidget();
-#ifndef __WXGTK4__
-// Only used for the GTK+ 3 themed border; GTK4 draws that differently.
 WXDLLIMPEXP_CORE GtkWidget *GetScrolledWindowWidget();
-#endif
 WXDLLIMPEXP_CORE GtkWidget *GetSpinButtonWidget();
 WXDLLIMPEXP_CORE GtkWidget *GetSplitterWidget(wxOrientation orient = wxHORIZONTAL);
 WXDLLIMPEXP_CORE GtkWidget *GetTreeWidget();

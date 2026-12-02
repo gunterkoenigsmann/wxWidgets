@@ -141,6 +141,26 @@ bool wxGTKLookupThemeColour(GtkWidget* widget, const char* name, wxColour& color
 // Either pointer may be null if only the other is wanted.
 void wxGTKGetStyleMetrics(GtkWidget* widget, GtkBorder* padding, GtkBorder* border);
 
+// The widget a wxWindow with a themed border (wxBORDER_THEME, SUNKEN or
+// RAISED) takes its border from: a scrolled window showing its frame, which
+// is the native widget closest to a generic window. Entries have rounded
+// corners in most themes, which look wrong around one.
+inline GtkWidget* wxGTKCreateFramedScrolledWindow()
+{
+    GtkWidget* const sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(sw), TRUE);
+    return sw;
+}
+
+class WXDLLIMPEXP_FWD_CORE wxWindow;
+class WXDLLIMPEXP_FWD_CORE wxRect;
+
+// Draws a frame created by wxGTKCreateFramedScrolledWindow() into cr at rect,
+// using win to host the widget being drawn; see wxGTKDrawThemedWidget() in
+// renderer.cpp. Returns false if win cannot host it, e.g. it is not shown.
+bool wxGTKDrawFramedScrolledWindow(wxWindow* win, cairo_t* cr,
+                                   const wxRect& rect);
+
 // Calls draw() to paint a whole width by height widget into cr and keeps only
 // the ring that border leaves around its edge: the frame of a widget that GTK4
 // can only snapshot as a whole.

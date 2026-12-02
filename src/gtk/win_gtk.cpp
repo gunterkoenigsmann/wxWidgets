@@ -1372,11 +1372,37 @@ void wxPizza::drop_retained()
     m_damageAll = false;
 }
 
+void wxPizza::send_paint_events(wxWindow* win, cairo_t* cr,
+                                int width, int height)
+{
+    GtkBorder border;
+    get_border(border);
+
+    // wx paints in client coordinates, which start inside the border, and
+    // only within the client area: what is outside it is the border's.
+    cairo_save(cr);
+    cairo_rectangle(cr, border.left, border.top,
+                    width - border.left - border.right,
+                    height - border.top - border.bottom);
+    cairo_clip(cr);
+    cairo_translate(cr, border.left, border.top);
+    win->GTKSendPaintEvents(cr);
+    cairo_restore(cr);
+
+#ifndef __WXUNIVERSAL__
+    // GTK3 painted the border from a handler on the *parent's* draw signal,
+    // connected with connect_after so it overlaid the child's content. GTK4
+    // has neither that signal nor a parent window to distinguish, so it is
+    // painted here, after the content, in the widget's own coordinates.
+    win->GTKDrawBorder(cr);
+#endif
+}
+
 void wxPizza::paint(wxWindow* win, cairo_t* cr, int width, int height)
 {
     if ( !m_retain )
     {
-        win->GTKSendPaintEvents(cr);
+        send_paint_events(win, cr, width, height);
         m_damageAll = false;
         return;
     }
@@ -1417,7 +1443,7 @@ void wxPizza::paint(wxWindow* win, cairo_t* cr, int width, int height)
     cairo_paint(frame);
     cairo_restore(frame);
 
-    win->GTKSendPaintEvents(frame);
+    send_paint_events(win, frame, width, height);
     cairo_destroy(frame);
 
     cairo_set_source_surface(cr, m_retained, 0, 0);
@@ -1774,6 +1800,16 @@ void wxPizza::size_allocate_child(
         child_alloc.x = parent_width - child_alloc.x - child_alloc.width;
     }
 #ifdef __WXGTK4__
+    // Child positions are relative to the client area, which starts inside
+    // the border. GTK+ 3 got that from the GdkWindow, inset by the border;
+    // GTK4 allocates children relative to this widget itself.
+    {
+        GtkBorder border;
+        get_border(border);
+        child_alloc.x += border.left;
+        child_alloc.y += border.top;
+    }
+
     // gtk_widget_size_allocate() gained a baseline parameter under GTK4;
     // -1 means "no baseline alignment", matching the previous behavior.
     gtk_widget_size_allocate(child, &child_alloc, -1);
@@ -1943,11 +1979,11 @@ void wxPizza::get_border(GtkBorder& border)
         // frame wx draws, so adding the padding to it would draw too thick a
         // one. See stylecontext.h for how it is measured now that
         // gtk_style_context_get_border() is gone.
-        wxGTKGetStyleMetrics(
-            m_windowStyle & (wxHSCROLL | wxVSCROLL)
-                ? wxGTKPrivate::GetTreeWidget()
-                : wxGTKPrivate::GetEntryWidget(),
-            nullptr, &border);
+        //
+        // wxWindowGTK::GTKDrawBorder() draws the frame inside exactly this
+        // much space, so the two must use the same widget.
+        wxGTKGetStyleMetrics(wxGTKPrivate::GetScrolledWindowWidget(),
+                             nullptr, &border);
 #elif defined(__WXGTK3__)
         GtkStyleContext* const sc = get_border_style_context();
 
