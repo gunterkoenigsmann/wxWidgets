@@ -710,27 +710,41 @@ public:
 
         wxGtkAccChild* const child = m_children[index];
 
-        GtkAccessible* const accessible = GTK_ACCESSIBLE(child);
-
+        // Everything is asked before anything is pushed, and the object to ask
+        // is looked up again for every question. Both pushing a change and
+        // answering a question can make GTK walk the tree, the walk asks about
+        // other children, and wxGrid answers those with a new object that
+        // replaces -- and deletes -- the one asked before.
         int askId;
-        wxAccessible* const target = QueryTarget(childId, &askId);
 
         wxString name;
-        wxGTKUpdateStringProperty(accessible, GTK_ACCESSIBLE_PROPERTY_LABEL,
-                                  target->GetName(askId, &name), name);
+        const wxAccStatus nameStatus =
+            QueryTarget(childId, &askId)->GetName(askId, &name);
 
         wxString description;
-        wxGTKUpdateStringProperty(accessible, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
-                                  target->GetDescription(askId, &description),
-                                  description);
+        const wxAccStatus descriptionStatus =
+            QueryTarget(childId, &askId)->GetDescription(askId, &description);
 
         wxString shortcut;
-        wxGTKUpdateStringProperty(accessible, GTK_ACCESSIBLE_PROPERTY_KEY_SHORTCUTS,
-                                  target->GetKeyboardShortcut(askId, &shortcut),
-                                  shortcut);
+        const wxAccStatus shortcutStatus =
+            QueryTarget(childId, &askId)->GetKeyboardShortcut(askId, &shortcut);
 
         long state = 0;
-        if ( target->GetState(askId, &state) == wxACC_OK )
+        const bool hasState =
+            QueryTarget(childId, &askId)->GetState(askId, &state) == wxACC_OK;
+
+        GtkAccessible* const accessible = GTK_ACCESSIBLE(child);
+
+        wxGTKUpdateStringProperty(accessible,
+                                  GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                  nameStatus, name);
+        wxGTKUpdateStringProperty(accessible,
+                                  GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
+                                  descriptionStatus, description);
+        wxGTKUpdateStringProperty(accessible,
+                                  GTK_ACCESSIBLE_PROPERTY_KEY_SHORTCUTS,
+                                  shortcutStatus, shortcut);
+        if ( hasState )
             wxGTKUpdateStates(accessible, state);
     }
 
@@ -849,9 +863,22 @@ public:
         }
         m_builtChildCount = 0;
 
-        for ( size_t n = 0; n < m_children.size(); n++ )
+        // Taken out of m_children before any is released: releasing one can
+        // make GTK walk the tree, and the walk must not find the others.
+        wxVector<wxGtkAccChild*> children;
+        children.swap(m_children);
+
+        // Nor may the widget go on pointing at one of them.
+        if ( m_widget && !children.empty() )
         {
-            if ( wxGtkAccChild* const child = m_children[n] )
+            gtk_accessible_reset_relation(
+                GTK_ACCESSIBLE(m_widget),
+                GTK_ACCESSIBLE_RELATION_ACTIVE_DESCENDANT);
+        }
+
+        for ( wxGtkAccChild* const child : children )
+        {
+            if ( child )
             {
                 // GTK may still hold a reference to this: leave it able to
                 // answer, just with nothing to say.
@@ -860,7 +887,6 @@ public:
                 g_object_unref(child);
             }
         }
-        m_children.clear();
 
         ClearWidgetData();
     }
@@ -1013,6 +1039,17 @@ void wxAccessible::NotifyEvent(int eventType, wxWindow* window,
     if ( !window )
         return;
 
+    // Except when the window is going away: whatever describes it has nothing
+    // more to describe, and making one now would ask a window that is half
+    // destructed what it is -- wxGrid reports this from its destructor, after
+    // deleting its own wxAccessible.
+    if ( eventType == wxACC_EVENT_OBJECT_DESTROY )
+    {
+        if ( wxAccessible* const acc = window->GetAccessible() )
+            acc->m_impl->Detach();
+        return;
+    }
+
     // Not GetAccessible(): a control that describes itself does so by
     // overriding CreateAccessible(), and nothing under GTK4 asks for the
     // result. wxMSW gets that call from the platform, when an assistive
@@ -1030,7 +1067,7 @@ void wxAccessible::NotifyEvent(int eventType, wxWindow* window,
             break;
 
         case wxACC_EVENT_OBJECT_DESTROY:
-            acc->m_impl->Detach();
+            // Handled above, without creating anything.
             break;
 
         case wxACC_EVENT_OBJECT_CREATE:
