@@ -520,11 +520,21 @@ void wxScrollHelperBase::HandleOnScroll(wxScrollWinEvent& event)
 
     int nScrollInc = CalcScrollInc(event);
 
+    // The position in lines is computed once here and stored below, rather
+    // than adding nScrollInc to the position again then: Update() may lay
+    // out the window and so call AdjustScrollbars(), which may change the
+    // stored position in between (wxGTK under GTK 4 does that).
+    const int newLinePos = (orient == wxHORIZONTAL ? m_xScrollPosition
+                                                   : m_yScrollPosition)
+                            + nScrollInc;
+
     int newPos = 0;
     if (orient == wxHORIZONTAL)
-        newPos = (m_xScrollPosition + nScrollInc) * m_xScrollPixelsPerLine + m_xScrollPositionPixelOffset;
+        newPos = newLinePos * m_xScrollPixelsPerLine
+                    + m_xScrollPositionPixelOffset;
     else
-        newPos = (m_yScrollPosition + nScrollInc) * m_yScrollPixelsPerLine + m_yScrollPositionPixelOffset;
+        newPos = newLinePos * m_yScrollPixelsPerLine
+                    + m_yScrollPositionPixelOffset;
 
     if ( newPos == oldPos )
     {
@@ -575,12 +585,12 @@ void wxScrollHelperBase::HandleOnScroll(wxScrollWinEvent& event)
 
     if (orient == wxHORIZONTAL)
     {
-        m_xScrollPosition += nScrollInc;
+        m_xScrollPosition = newLinePos;
         m_win->SetScrollPos(wxHORIZONTAL, m_xScrollPosition);
     }
     else
     {
-        m_yScrollPosition += nScrollInc;
+        m_yScrollPosition = newLinePos;
         m_win->SetScrollPos(wxVERTICAL, m_yScrollPosition);
     }
 
