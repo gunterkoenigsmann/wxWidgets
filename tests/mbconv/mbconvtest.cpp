@@ -505,6 +505,43 @@ TEST_CASE("MBConv::UTF8LossyDecodeOverflow", "[mbconv]")
     }
 }
 
+// The strict UTF-8 decoder must reserve space for both halves of a surrogate
+// pair when decoding a character outside of the BMP.
+TEST_CASE("MBConv::UTF8StrictDecodeOverflow", "[mbconv]")
+{
+    // U+1F363 twice, which needs 2 wchar_t for each character with UTF-16.
+    static const char utf8[] = "\xf0\x9f\x8d\xa3\xf0\x9f\x8d\xa3";
+    const size_t srcLen = sizeof(utf8) - 1;
+
+    const size_t needed = wxConvUTF8.ToWChar(nullptr, 0, utf8, srcLen);
+    REQUIRE( needed != wxCONV_FAILED );
+
+    // Note that dstLen of 0 means to just compute the length, so start at 1.
+    for ( size_t dstLen = 1; dstLen < needed; ++dstLen )
+    {
+        INFO("output buffer of " << dstLen << " characters");
+
+        // The extra element is a guard checking that we don't write past the
+        // end of the buffer we were given.
+        wxScopedArray<wchar_t> buf(dstLen + 1);
+        buf.get()[dstLen] = L'!';
+
+        CHECK( wxConvUTF8.ToWChar(buf.get(), dstLen, utf8, srcLen)
+                == wxCONV_FAILED );
+        CHECK( buf.get()[dstLen] == L'!' );
+    }
+
+    wxScopedArray<wchar_t> buf(needed);
+    CHECK( wxConvUTF8.ToWChar(buf.get(), needed, utf8, srcLen) == needed );
+
+    // When using implicit length, there must be space for the NUL too.
+    CHECK( wxConvUTF8.ToWChar(buf.get(), needed, utf8) == wxCONV_FAILED );
+
+    wxScopedArray<wchar_t> bufNul(needed + 1);
+    CHECK( wxConvUTF8.ToWChar(bufNul.get(), needed + 1, utf8) == needed + 1 );
+    CHECK( bufNul.get()[needed] == L'\0' );
+}
+
 // Values outside the Unicode range can't be represented using 16 bit wchar_t.
 #if SIZEOF_WCHAR_T == 4
 
@@ -1053,6 +1090,54 @@ TEST_CASE("MBConv::FromWCharTests", "[mbconv]")
     CHECK( mbuf[2] == '\0');
     CHECK( mbuf[5] == '\0');
     CHECK( mbuf[6] == '!');
+}
+
+TEST_CASE("MBConv::ToWChar", "[mbconv]")
+{
+    // This converter only implements MB2WC() and so exercises the generic
+    // wxMBConv::ToWChar() implementation, unlike the other ones tested here.
+    wxMBConvLibc conv;
+
+    wchar_t wbuf[10];
+
+    // test that the trailing NUL added by MB2WC() internally doesn't overwrite
+    // the character just after the end of the output buffer
+    wmemset(wbuf, L'!', WXSIZEOF(wbuf));
+    CHECK( conv.ToWChar(wbuf, 0, "a", 1) == wxCONV_FAILED );
+    CHECK( wbuf[0] == L'!' );
+
+    wmemset(wbuf, L'!', WXSIZEOF(wbuf));
+    CHECK( conv.ToWChar(wbuf, 1, "a", 1) == 1 );
+    CHECK( wbuf[0] == L'a' );
+    CHECK( wbuf[1] == L'!' );
+
+    // We must never return length greater than dstLen, so this must fail.
+    wmemset(wbuf, L'!', WXSIZEOF(wbuf));
+    CHECK( conv.ToWChar(wbuf, 1, "a", 2) == wxCONV_FAILED );
+
+    wmemset(wbuf, L'!', WXSIZEOF(wbuf));
+    CHECK( conv.ToWChar(wbuf, 2, "ab", 2) == 2 );
+    CHECK( wbuf[0] == L'a' );
+    CHECK( wbuf[1] == L'b' );
+    CHECK( wbuf[2] == L'!' );
+
+    // here the NUL is part of the input and so is counted in the output
+    wmemset(wbuf, L'!', WXSIZEOF(wbuf));
+    CHECK( conv.ToWChar(wbuf, 2, "a", 2) == 2 );
+    CHECK( wbuf[0] == L'a' );
+    CHECK( wbuf[1] == L'\0' );
+    CHECK( wbuf[2] == L'!' );
+
+    // test text with embedded NUL-character and srcLen specified
+    wmemset(wbuf, L'!', WXSIZEOF(wbuf));
+    CHECK( conv.ToWChar(wbuf, 2, "a\0b", 3) == wxCONV_FAILED );
+
+    wmemset(wbuf, L'!', WXSIZEOF(wbuf));
+    CHECK( conv.ToWChar(wbuf, 3, "a\0b", 3) == 3 );
+    CHECK( wbuf[0] == L'a' );
+    CHECK( wbuf[1] == L'\0' );
+    CHECK( wbuf[2] == L'b' );
+    CHECK( wbuf[3] == L'!' );
 }
 
 TEST_CASE("MBConv::NonBMPCharTests", "[mbconv]")

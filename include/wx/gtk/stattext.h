@@ -39,6 +39,7 @@ public:
 
     static wxVisualAttributes
     GetClassDefaultAttributes(wxWindowVariant variant = wxWINDOW_VARIANT_NORMAL);
+    virtual wxSize GetMinSizeFromKnownDirection(int direction, int size, int availableOtherDir) override;
 
     // implementation
     // --------------
@@ -48,6 +49,9 @@ protected:
     virtual void GTKWidgetDoSetMnemonic(GtkWidget* w) override;
 
     virtual wxSize DoGetBestSize() const override;
+#ifndef __WXGTK3__
+    virtual void DoMoveWindow(int x, int y, int width, int height) override;
+#endif
 
     virtual wxString WXGetVisibleLabel() const override;
     virtual void WXSetVisibleLabel(const wxString& str) override;
@@ -60,6 +64,7 @@ private:
     typedef void (wxStaticText::*GTKLabelSetter)(GtkLabel *, const wxString&);
 
     void GTKDoSetLabel(GTKLabelSetter setter, const wxString& label);
+    wxSize GTKGetSizeForWidth(int width) const;
 
     // If our font has been changed, we compute the best size ourselves because
     // GTK doesn't always do it correctly, see DoGetBestSize().

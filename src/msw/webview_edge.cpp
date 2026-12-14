@@ -498,6 +498,9 @@ wxWebViewEdgeImpl::~wxWebViewEdgeImpl()
     if (config)
         config->RemoveWaitingForEnvironment(this);
 
+    if (m_webView4)
+        m_webView4->remove_DownloadStarting(m_downloadStartingToken);
+
     if (m_webView)
     {
         m_webView->remove_NavigationCompleted(m_navigationCompletedToken);
@@ -619,6 +622,16 @@ void wxWebViewEdgeImpl::UpdateBounds()
         m_webViewController->put_Bounds(r);
 }
 
+template <typename EventArgs>
+static wxWebViewNavigationActionFlags GetNavigationAction(EventArgs* args)
+{
+    BOOL isUserInitiated;
+    if (FAILED(args->get_IsUserInitiated(&isUserInitiated)))
+        return wxWEBVIEW_NAV_ACTION_NONE;
+
+    return isUserInitiated ? wxWEBVIEW_NAV_ACTION_USER : wxWEBVIEW_NAV_ACTION_OTHER;
+}
+
 HRESULT wxWebViewEdgeImpl::OnNavigationStarting(ICoreWebView2* WXUNUSED(sender), ICoreWebView2NavigationStartingEventArgs* args)
 {
     return HandleNavigationStarting(args, true);
@@ -653,7 +666,8 @@ HRESULT wxWebViewEdgeImpl::HandleNavigationStarting(ICoreWebView2NavigationStart
         }
     }
 
-    wxWebViewEvent event(wxEVT_WEBVIEW_NAVIGATING, m_ctrl->GetId(), evtURL, wxString());
+    wxWebViewEvent event(wxEVT_WEBVIEW_NAVIGATING, m_ctrl->GetId(), evtURL,
+                         wxString(), GetNavigationAction(args));
     event.SetEventObject(m_ctrl);
     if (mainFrame)
         event.SetInt(1);
@@ -768,6 +782,20 @@ HRESULT wxWebViewEdgeImpl::OnNavigationCompleted(ICoreWebView2* WXUNUSED(sender)
     return S_OK;
 }
 
+HRESULT wxWebViewEdgeImpl::OnDownloadStarting(ICoreWebView2* WXUNUSED(sender), ICoreWebView2DownloadStartingEventArgs* args)
+{
+    wxWEBVIEW_EDGE_EVENT_HANDLER_METHOD
+    wxCOMPtr<ICoreWebView2DownloadOperation> download;
+    wxCoTaskMemPtr<wchar_t> uri;
+    if (SUCCEEDED(args->get_DownloadOperation(&download)))
+        download->get_Uri(&uri);
+
+    if (!wxWebViewShouldDownload(*m_ctrl, wxString(uri)))
+        return args->put_Cancel(TRUE);
+
+    return S_OK;
+}
+
 HRESULT wxWebViewEdgeImpl::OnNewWindowRequested(ICoreWebView2* WXUNUSED(sender), ICoreWebView2NewWindowRequestedEventArgs* args)
 {
     wxWEBVIEW_EDGE_EVENT_HANDLER_METHOD
@@ -775,11 +803,8 @@ HRESULT wxWebViewEdgeImpl::OnNewWindowRequested(ICoreWebView2* WXUNUSED(sender),
     wxString evtURL;
     if (SUCCEEDED(args->get_Uri(&uri)))
         evtURL = wxString(uri);
-    wxWebViewNavigationActionFlags navFlags = wxWEBVIEW_NAV_ACTION_OTHER;
 
-    BOOL isUserInitiated;
-    if (SUCCEEDED(args->get_IsUserInitiated(&isUserInitiated)) && isUserInitiated)
-        navFlags = wxWEBVIEW_NAV_ACTION_USER;
+    const wxWebViewNavigationActionFlags navFlags = GetNavigationAction(args);
 
     wxWebViewEvent newWindowEvent(wxEVT_WEBVIEW_NEWWINDOW, m_ctrl->GetId(), evtURL, wxString(), navFlags, "");
     m_ctrl->HandleWindowEvent(newWindowEvent);
@@ -1033,6 +1058,19 @@ HRESULT wxWebViewEdgeImpl::OnWebViewCreated(HRESULT result, ICoreWebView2Control
         m_webViewController->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 
     // Connect and handle the various WebView events
+    if (SUCCEEDED(m_webView->QueryInterface(IID_PPV_ARGS(&m_webView4))))
+    {
+        hr = m_webView4->add_DownloadStarting(
+            Callback<ICoreWebView2DownloadStartingEventHandler>(
+                this, &wxWebViewEdgeImpl::OnDownloadStarting).Get(),
+            &m_downloadStartingToken);
+        if (FAILED(hr))
+        {
+            wxLogApiError("add_DownloadStarting", hr);
+            m_webView4.reset();
+        }
+    }
+
     m_webView->add_NavigationStarting(
         Callback<ICoreWebView2NavigationStartingEventHandler>(
             this, &wxWebViewEdgeImpl::OnNavigationStarting).Get(),
@@ -1856,6 +1894,7 @@ bool wxWebViewEdge::SetProxy(const wxString& proxy)
     return configImpl->SetProxy(proxy);
 }
 
+#if wxUSE_DATETIME
 bool wxWebViewEdge::ClearBrowsingData(int types, wxDateTime since)
 {
     if ( !m_impl->m_webView )
@@ -1927,6 +1966,7 @@ bool wxWebViewEdge::ClearBrowsingData(int types, wxDateTime since)
 
     return true;
 }
+#endif // wxUSE_DATETIME
 
 void *wxWebViewEdge::GetNativeBackend() const
 {

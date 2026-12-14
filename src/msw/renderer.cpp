@@ -702,8 +702,7 @@ wxRendererXP::DoDrawXPButton(int kind,
     if ( wxMSWDarkMode::IsActive() && !wxCheckOsVersion(10, 0, 22621) )
     {
         HDC hdc = GetHdcOf(dc.GetTempHDC());
-        RECT rc;
-        wxCopyRectToRECT(rect, rc);
+        RECT rc = ConvertToRECT(dc, rect);
         if ( kind == BP_CHECKBOX )
         {
             wxMSWDarkMode::DrawCheckBox(hdc, rc, flags);
@@ -986,6 +985,14 @@ wxRendererXP::DrawCollapseButton(wxWindow *win,
                                  int flags)
 {
     RECT r = ConvertToRECT(dc, rect);
+
+    if ( wxGetWinVersion() == wxWinVersion_10 && wxMSWDarkMode::IsActive() )
+    {
+        wxMSWDarkMode::DrawCollapseButton(win->GetHWND(),
+            GetHdcOf(dc.GetTempHDC()), r, flags);
+        return;
+    }
+
     if ( DoDrawCollapseButton(win, GetHdcOf(dc.GetTempHDC()), r, flags) )
         return;
     m_rendererNative.DrawCollapseButton(win, dc, rect, flags);

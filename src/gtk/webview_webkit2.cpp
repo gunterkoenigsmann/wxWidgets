@@ -565,6 +565,19 @@ static void wxgtk_webview_webkit_ready_to_show (WebKitWebView *web_view,
     delete params;
 }
 
+static void
+wxgtk_webview_webkit_download_started(WebKitWebContext*, WebKitDownload* download,
+                                     wxWebViewWebKit* webKitCtrl)
+{
+    // two wxWebView instances can share the same WebKit context:
+    if (webkit_download_get_web_view(download) != webKitCtrl->GetNativeBackend())
+        return;
+
+    const char* uri = webkit_uri_request_get_uri(webkit_download_get_request(download));
+    if (!wxWebViewShouldDownload(*webKitCtrl, wxString::FromUTF8(uri)))
+        webkit_download_cancel(download);
+}
+
 static gboolean
 wxgtk_webview_webkit_decide_policy(WebKitWebView *web_view,
                                    WebKitPolicyDecision *decision,
@@ -1255,6 +1268,8 @@ bool wxWebViewWebKit::Create(wxWindow *parent,
     g_signal_connect(m_web_view, "decide-policy",
                      G_CALLBACK(wxgtk_webview_webkit_decide_policy),
                      this);
+    g_signal_connect(webkit_web_view_get_context(m_web_view), "download-started",
+                     G_CALLBACK(wxgtk_webview_webkit_download_started), this);
 
     g_signal_connect(m_web_view, "load-failed",
                      G_CALLBACK(wxgtk_webview_webkit_load_failed), this);
@@ -1313,7 +1328,15 @@ bool wxWebViewWebKit::Create(wxWindow *parent,
 wxWebViewWebKit::~wxWebViewWebKit()
 {
     if (m_web_view)
+    {
         GTKDisconnect(m_web_view);
+        GTKDisconnect(webkit_web_view_get_context(m_web_view));
+
+        // The user content manager may outlive this object, so ensure that
+        // our script message handlers are not called after its destruction.
+        GTKDisconnect(webkit_web_view_get_user_content_manager(m_web_view));
+    }
+
     if (m_dbusServer)
     {
         g_dbus_server_stop(m_dbusServer);
@@ -2257,8 +2280,6 @@ bool wxWebViewWebKit::AddScriptMessageHandler(const wxString& name)
         return false;
 
     WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(m_web_view);
-    g_signal_connect(ucm, wxString::Format("script-message-received::%s", name).utf8_str(),
-                     G_CALLBACK(wxgtk_webview_webkit_script_message_received), this);
     // The GTK4 API added an explicit script world name, null meaning the
     // default world, which is the only one the GTK3 version could use.
 #ifdef __WXGTK4__
@@ -2268,6 +2289,14 @@ bool wxWebViewWebKit::AddScriptMessageHandler(const wxString& name)
 #endif
     if (res)
     {
+        m_scriptMessageHandlers[name] = g_signal_connect
+            (
+                ucm,
+                wxString::Format("script-message-received::%s", name).utf8_str(),
+                G_CALLBACK(wxgtk_webview_webkit_script_message_received),
+                this
+            );
+
         // Make webkit message handler available under common name
         wxString js = wxString::Format("window.%s = window.webkit.messageHandlers.%s;",
                 name, name);
@@ -2280,12 +2309,22 @@ bool wxWebViewWebKit::AddScriptMessageHandler(const wxString& name)
 
 bool wxWebViewWebKit::RemoveScriptMessageHandler(const wxString& name)
 {
+    const auto it = m_scriptMessageHandlers.find(name);
+    if ( it == m_scriptMessageHandlers.end() )
+        return false;
+
     WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(m_web_view);
 #ifdef __WXGTK4__
     webkit_user_content_manager_unregister_script_message_handler(ucm, name.utf8_str(), nullptr);
 #else
     webkit_user_content_manager_unregister_script_message_handler(ucm, name.utf8_str());
 #endif
+
+    // Also disconnect the signal handler connected by AddScriptMessageHandler()
+    // to avoid connecting it twice if the same handler is added again.
+    g_signal_handler_disconnect(ucm, it->second);
+    m_scriptMessageHandlers.erase(it);
+
     return true;
 }
 
@@ -2313,6 +2352,7 @@ void wxWebViewWebKit::RemoveAllUserScripts()
 }
 
 
+#if wxUSE_DATETIME
 #ifdef wxHAVE_WEBKIT_WEBSITE_DATA_MANAGER_CLEAR
 static void
 wxgtk_webview_webkit_clear_data_ready(GObject *,
@@ -2409,6 +2449,7 @@ bool wxWebViewWebKit::ClearBrowsingData(int types, wxDateTime since)
 #endif
     return false;
 }
+#endif // wxUSE_DATETIME
 
 void wxWebViewWebKit::RegisterHandler(wxSharedPtr<wxWebViewHandler> handler)
 {

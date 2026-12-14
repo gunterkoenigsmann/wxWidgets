@@ -19,6 +19,8 @@
 #if wxUSE_WEBVIEW_WEBKIT2
 #include <glib.h>
 #include <gio/gio.h>
+
+#include <unordered_map>
 #endif
 
 typedef struct _WebKitWebView WebKitWebView;
@@ -139,8 +141,10 @@ public:
     virtual bool AddUserScript(const wxString& javascript,
         wxWebViewUserScriptInjectionTime injectionTime = wxWEBVIEW_INJECT_AT_DOCUMENT_START) override;
     virtual void RemoveAllUserScripts() override;
+#if wxUSE_DATETIME
     virtual bool ClearBrowsingData(int types = wxWEBVIEW_BROWSING_DATA_ALL,
                                    wxDateTime since = {}) override;
+#endif // wxUSE_DATETIME
 #else
     virtual bool RunScript(const wxString& javascript, wxString* output = nullptr) const override;
 #endif
@@ -222,6 +226,10 @@ private:
     // Set to true after waiting for the extension to connect for the first
     // time, so that we don't wait for it again if it never does.
     mutable bool m_alreadyWaitedForExtension = false;
+
+    // IDs of "script-message-received" signal handlers connected by
+    // AddScriptMessageHandler() indexed by the handler name.
+    std::unordered_map<wxString, gulong> m_scriptMessageHandlers;
 
     static wxSharedPtr<wxWebViewHistoryItem>
     CreateHistoryItemFromWKItem(WebKitBackForwardListItem* gtkitem);

@@ -264,36 +264,21 @@ void wxFileDialog::ShowWindowModal()
 {
     wxNonOwnedWindow* parentWindow = nullptr;
 
-    m_modality = wxWindowMode::WindowModal;
-
     if (GetParent())
         parentWindow = dynamic_cast<wxNonOwnedWindow*>(wxGetTopLevelParent(GetParent()));
 
     wxCHECK_RET(parentWindow, "Window modal display requires parent.");
 
+    m_modality = wxWindowMode::WindowModal;
     NSSavePanel* panel = (NSSavePanel*) CommonShow();
 
-    if ( HasFlag(wxFD_SAVE) )
+    NSWindow* nativeParent = parentWindow->GetWXWindow();
+
+    [panel beginSheetModalForWindow:nativeParent completionHandler:
+     ^(NSModalResponse returnCode)
     {
-        NSWindow* nativeParent = parentWindow->GetWXWindow();
-
-        [panel beginSheetModalForWindow:nativeParent completionHandler:
-         ^(NSModalResponse returnCode)
-        {
-            this->ModalFinishedCallback(panel, returnCode);
-        }];
-    }
-    else
-    {
-        NSWindow* nativeParent = parentWindow->GetWXWindow();
-
-        [panel beginSheetModalForWindow:nativeParent completionHandler:
-         ^(NSModalResponse returnCode)
-        {
-            this->ModalFinishedCallback(panel, returnCode);
-        }];
-    }
-
+        this->ModalFinishedCallback(panel, returnCode);
+    }];
 }
 
 wxWindow* wxFileDialog::GetAccessoryHost()
@@ -401,7 +386,13 @@ void wxFileDialog::DoOnFilterSelected(int index)
 
     m_currentlySelectedFilterIndex = index;
 
-    UpdateExtraControlUI();
+    // UpdateExtraControlUI() calls UpdateCustomControls() on the customize
+    // hook, if any, even if the extra controls were not created (e.g. because
+    // they were disabled by wxOSX_FILEDIALOG_DISABLE_EXTRA_CONTROLS), and this
+    // function would crash dereferencing null pointers in this case, so avoid
+    // calling it at all.
+    if ( m_extraControl )
+        UpdateExtraControlUI();
 }
 
 // An item has been selected in the file filter wxChoice:
@@ -436,7 +427,7 @@ void wxFileDialog::SetupExtraControls(WXWindow nativeWindow)
     // This won't do anything if there are no extra controls to create and
     // extracontrol will be null in this case. Note we parent the extra control
     // to the in-process host rather than to the (possibly remote) panel.
-    if ( !m_extraControl && HasExtraControlCreator() )
+    if ( !m_extraControl )
         m_extraControl = CreateExtraControlWithParent(GetAccessoryHost());
     wxWindow* const extracontrol = GetExtraControl();
 
@@ -651,28 +642,15 @@ int wxFileDialog::ShowModal()
 
     wxMacAutoreleasePool autoreleasepool;
 
-    int returnCode = -1;
-
     // NSOpenPanel is a subclass of NSSavePanel so this is safe
     NSSavePanel* panel = (NSSavePanel*) CommonShow();
 
     OSXBeginModalDialog();
 
-    if ( HasFlag(wxFD_SAVE) )
-    {
-        returnCode = [panel runModal];
-
-        ModalFinishedCallback(panel, returnCode);
-    }
-    else
-    {
-        returnCode = [panel runModal];
-
-        ModalFinishedCallback(panel, returnCode);
-    }
+    int returnCode = [panel runModal];
+    ModalFinishedCallback(panel, returnCode);
 
     OSXEndModalDialog();
-
 
     return GetReturnCode();
 }
@@ -728,7 +706,11 @@ void wxFileDialog::ModalFinishedCallback(void* panel, int returnCode)
         else
             m_filterIndex = GetMatchingFilterExtension(m_fileName);
 
-        TransferDataFromExtraControl();
+        // As with the check before the call to UpdateExtraControlUI() in
+        // DoOnFilterSelected(), avoid calling this function entirely if there
+        // are no custom controls.
+        if ( m_extraControl )
+            TransferDataFromExtraControl();
     }
 
     SetReturnCode(wasAccepted ? wxID_OK : wxID_CANCEL);
@@ -738,10 +720,10 @@ void wxFileDialog::ModalFinishedCallback(void* panel, int returnCode)
     if ( m_isNativeWindowWrapper )
         UnsubclassWin();
 
-    if (GetModality() == wxWindowMode::WindowModal)
-        SendWindowModalDialogEvent ( wxEVT_WINDOW_MODAL_DIALOG_CLOSED  );
-
     [sPanel setAccessoryView:nil];
+
+    if (GetModality() == wxWindowMode::WindowModal)
+        OSXFinishModalSheet(sPanel);
 }
 
 #endif // wxUSE_FILEDLG

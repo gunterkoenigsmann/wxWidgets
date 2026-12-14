@@ -4089,43 +4089,12 @@ if test "$wx_cv_func_vsnprintf" = "yes"; then
     fi
 fi
 
+dnl We still define HAVE_UNIX98_PRINTF for compatibility but we do it
+dnl unconditionally: don't bother actually testing for it, as it's supported
+dnl on all Unix systems still in use.
 if test "$wx_cv_func_snprintf" = "yes"; then
     if test "$wxUSE_PRINTF_POS_PARAMS" = "yes"; then
-
-        dnl check if snprintf() has support for positional arguments
-        dnl NB: if snprintf() has positional support we can safely suppose that also
-        dnl     other *printf() functions support them as they all belong to the same
-        dnl     family and they all fallback to the same implementation
-        AC_CACHE_CHECK([if snprintf supports positional arguments], wx_cv_func_snprintf_pos_params,
-            [
-                AC_RUN_IFELSE([AC_LANG_SOURCE([[
-                    [
-                        #include <stdio.h>
-
-                        int main (void)
-                        {
-                            char buffer[128];
-                            snprintf (buffer, 128, "%2$d %3$d %1$d", 1, 2, 3);
-                            if (strcmp ("2 3 1", buffer) == 0)
-                                exit (0);
-                            exit (1);
-                        }
-                    ]]])],
-                    wx_cv_func_snprintf_pos_params=no,
-                    wx_cv_func_snprintf_pos_params=yes,
-                    dnl be pessimistic when cross-compiling
-                    [
-                        AC_MSG_WARN([Assuming Unix98 printf() is not available,
-define HAVE_UNIX98_PRINTF as 1 in setup.h if it is available.])
-                        wx_cv_func_snprintf_pos_params=no
-                    ]
-                )
-            ]
-        )
-
-        if test "$wx_cv_func_snprintf_pos_params" = "yes"; then
-            AC_DEFINE(HAVE_UNIX98_PRINTF)
-        fi
+        AC_DEFINE(HAVE_UNIX98_PRINTF)
     fi
 fi
 
@@ -5916,58 +5885,45 @@ if test "$ac_cv_func_gettimeofday" = "yes"; then
 fi
 
 if test "$wxUSE_DATETIME" = "yes"; then
-    dnl check for timezone variable
-    dnl   doesn't exist under Darwin / Mac OS X which uses tm_gmtoff instead
+    dnl check for timezone variable:
+    dnl   - under POSIX systems we prefer using POSIX timezone
+    dnl   - but under Windows using it results in deprecation warnings when
+    dnl     using MinGW with UCRT, so prefer using _timezone there instead
+    dnl   - it doesn't exist under Darwin / Mac OS X which uses tm_gmtoff instead
+    dnl
+    dnl keep this consistent with the CMake version in build/cmake/setup.cmake
+    if test "$USE_WIN32" = 1 ; then
+        timezone_candidates="_timezone __timezone timezone"
+    else
+        timezone_candidates="timezone _timezone __timezone"
+    fi
+
     AC_CACHE_CHECK(for timezone variable in <time.h>,
                    wx_cv_var_timezone,
                    [
                         AC_LANG_PUSH(C++)
-                        AC_COMPILE_IFELSE([AC_LANG_PROGRAM(
-                            [
-                                #include <time.h>
-                            ],
-                            [
-                                int tz;
-                                tz = timezone;
-                            ])],
-                            [
-                                wx_cv_var_timezone=timezone
-                            ],
-                            [
-                                AC_COMPILE_IFELSE([AC_LANG_PROGRAM(
-                                    [
-                                        #include <time.h>
-                                    ],
-                                    [
-                                        int tz;
-                                        tz = _timezone;
-                                    ])],
-                                    [
-                                        wx_cv_var_timezone=_timezone
-                                    ],
-                                    [
-                                        AC_COMPILE_IFELSE([AC_LANG_PROGRAM(
-                                            [
-                                                #include <time.h>
-                                            ],
-                                            [
-                                                int tz;
-                                                tz = __timezone;
-                                            ])],
-                                            [
-                                                wx_cv_var_timezone=__timezone
-                                            ],
-                                            [
-                                                if test "$USE_DOS" = 0 ; then
-                                                    AC_MSG_WARN(no timezone variable, will use tm_gmtoff instead)
-                                                fi
-                                            ]
-                                        )
-                                    ]
-                                )
-                            ]
-                        )
+                        for timezone_def in $timezone_candidates; do
+                            AC_COMPILE_IFELSE([AC_LANG_PROGRAM(
+                                [
+                                    #include <time.h>
+                                ],
+                                [
+                                    int tz;
+                                    tz = $timezone_def;
+                                ])],
+                                [
+                                    wx_cv_var_timezone=$timezone_def
+                                ]
+                            )
+                            if test "x$wx_cv_var_timezone" != x ; then
+                                break
+                            fi
+                        done
                         AC_LANG_POP()
+
+                        if test "x$wx_cv_var_timezone" = x -a "$USE_DOS" = 0 ; then
+                            AC_MSG_WARN(no timezone variable, will use tm_gmtoff instead)
+                        fi
                    ]
     )
 
