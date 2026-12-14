@@ -58,6 +58,40 @@ TEST_CASE("wxWindow::MinClientSize", "[window][client-size]")
     CHECK(szw.GetHeight() >= 0);
 }
 
+#ifdef __WXGTK3__
+// The themed border is drawn inside the space the window reserves for it, so a
+// scrollable window must reserve as much of it as a plain one does: reserving
+// less, as when the two were measured on different native widgets, made the
+// frame cover the window's contents.
+TEST_CASE("wxWindow::ThemeBorderSize", "[window][client-size]")
+{
+    const wxSize size(160, 120);
+
+    auto const plain = make_unique<wxWindow>(wxTheApp->GetTopWindow(),
+                                             wxID_ANY, wxDefaultPosition,
+                                             size, wxBORDER_THEME);
+    auto const scrolled = make_unique<wxScrolledWindow>(
+        wxTheApp->GetTopWindow(), wxID_ANY, wxDefaultPosition, size,
+        wxBORDER_THEME | wxHSCROLL | wxVSCROLL);
+
+    // Nothing to scroll, so no scrollbars take any of the client area.
+    scrolled->SetScrollbars(10, 10, 1, 1);
+
+    const wxSize borderPlain = plain->GetSize() - plain->GetClientSize();
+    const wxSize borderScrolled =
+        scrolled->GetSize() - scrolled->GetClientSize();
+
+    INFO("plain border " << borderPlain
+         << ", scrolled border " << borderScrolled);
+
+    // Without any border at all the comparison below proves nothing.
+    REQUIRE( borderPlain.x > 0 );
+    REQUIRE( borderPlain.y > 0 );
+
+    CHECK( borderScrolled == borderPlain );
+}
+#endif // __WXGTK3__
+
 TEST_CASE("wxWindow::SetClientSize", "[window][client-size]")
 {
 #if defined(__WXGTK__)

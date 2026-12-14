@@ -48,6 +48,7 @@
 #include "asserthelper.h"
 #include "waitfor.h"
 
+#include <functional>
 #include <memory>
 
 // gcc 16.x gives many bogus warnings about array subscripts being out of
@@ -101,6 +102,218 @@ TEST_CASE("GUI::TextDataObject", "[guifuncs][clipboard]")
     REQUIRE( wxTheClipboard->GetData(dobj2) );
     CHECK( dobj2.GetText() == text );
 }
+
+#ifdef __WXGTK4__
+
+#include "wx/scopeguard.h"
+#include "wx/stopwatch.h"
+#include "wx/gtk/private/wrapgtk.h"
+
+// A clipboard owner under the test's control: it either answers a read with
+// "hello" or never answers at all, as a hung application would. While the
+// read waits, it also runs gs_duringRead, standing in for the user.
+namespace
+{
+
+bool gs_providerStalls = false;
+GTask* gs_stalledWrite = nullptr;
+int gs_writesStarted = 0;
+std::function<void()> gs_duringRead;
+
+} // anonymous namespace
+
+extern "C" {
+
+typedef struct { GdkContentProvider parent; } WxTestProvider;
+typedef struct { GdkContentProviderClass parent_class; } WxTestProviderClass;
+
+}
+
+G_DEFINE_TYPE(WxTestProvider, wx_test_provider, GDK_TYPE_CONTENT_PROVIDER)
+
+static GdkContentFormats* wx_test_provider_ref_formats(GdkContentProvider*)
+{
+    static const char* mimes[] = { "text/plain;charset=utf-8" };
+    return gdk_content_formats_new(mimes, 1);
+}
+
+static void
+wx_test_provider_write_async(GdkContentProvider* provider,
+                             const char*,
+                             GOutputStream* stream,
+                             int,
+                             GCancellable* cancellable,
+                             GAsyncReadyCallback callback,
+                             gpointer data)
+{
+    gs_writesStarted++;
+    if ( gs_duringRead )
+        gs_duringRead();
+
+    GTask* const task = g_task_new(provider, cancellable, callback, data);
+
+    if ( gs_providerStalls )
+    {
+        gs_stalledWrite = task;
+        return;
+    }
+
+    // Asynchronously, as the reader runs on this same thread, and closing
+    // the stream at the end, as the reader waits for end of stream.
+    GInputStream* const source =
+        g_memory_input_stream_new_from_data("hello", 5, nullptr);
+    g_output_stream_splice_async(
+        stream, source, G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET,
+        G_PRIORITY_DEFAULT, cancellable,
+        [](GObject* out, GAsyncResult* res, gpointer data)
+        {
+            GTask* const task = static_cast<GTask*>(data);
+            g_task_return_boolean(task,
+                g_output_stream_splice_finish(G_OUTPUT_STREAM(out), res,
+                                              nullptr) == 5);
+            g_object_unref(task);
+        },
+        task);
+    g_object_unref(source);
+}
+
+static gboolean
+wx_test_provider_write_finish(GdkContentProvider*,
+                              GAsyncResult* result,
+                              GError** error)
+{
+    return g_task_propagate_boolean(G_TASK(result), error);
+}
+
+static void wx_test_provider_class_init(WxTestProviderClass* klass)
+{
+    GdkContentProviderClass* const c = GDK_CONTENT_PROVIDER_CLASS(klass);
+    c->ref_formats = wx_test_provider_ref_formats;
+    c->write_mime_type_async = wx_test_provider_write_async;
+    c->write_mime_type_finish = wx_test_provider_write_finish;
+}
+
+static void wx_test_provider_init(WxTestProvider*)
+{
+}
+
+// Another application owning the clipboard may be slow or hung, and while
+// GetData() waits for it nothing else can run normally. It must give up after
+// a while.
+TEST_CASE("wxClipboard::ReadFromHungOwner", "[guifuncs][clipboard][gtk]")
+{
+    GdkClipboard* const clipboard =
+        gdk_display_get_clipboard(gdk_display_get_default());
+
+    const auto offer = [clipboard](bool stalls)
+    {
+        gs_providerStalls = stalls;
+        gs_writesStarted = 0;
+
+        GdkContentProvider* const provider = GDK_CONTENT_PROVIDER(
+            g_object_new(wx_test_provider_get_type(), nullptr));
+        REQUIRE( gdk_clipboard_set_content(clipboard, provider) );
+        g_object_unref(provider);
+    };
+
+    wxClipboardLocker lockClip;
+
+    // The control: an owner that answers is read, so the provider really is
+    // what GetData() reads from below.
+    offer(false);
+    {
+        wxTextDataObject text;
+        CHECK( wxTheClipboard->GetData(text) );
+        CHECK( text.GetText() == "hello" );
+        CHECK( gs_writesStarted == 1 );
+    }
+
+    offer(true);
+    {
+        wxTextDataObject text;
+        wxStopWatch sw;
+        CHECK_FALSE( wxTheClipboard->GetData(text) );
+        const long elapsed = sw.Time();
+
+        CHECK( gs_writesStarted == 1 );
+        CHECK( elapsed >= 4000 );
+        CHECK( elapsed < 15000 );
+    }
+
+    if ( gs_stalledWrite )
+    {
+        g_task_return_new_error(gs_stalledWrite, G_IO_ERROR,
+                                G_IO_ERROR_CANCELLED, "test is over");
+        g_object_unref(gs_stalledWrite);
+        gs_stalledWrite = nullptr;
+    }
+
+    gdk_clipboard_set_content(clipboard, nullptr);
+    YieldForAWhile();
+}
+
+// The user may click or type while GetData() waits for the clipboard owner,
+// and the handlers must not run in the middle of it.
+TEST_CASE("wxClipboard::InputDuringRead", "[guifuncs][clipboard][gtk]")
+{
+    GdkClipboard* const clipboard =
+        gdk_display_get_clipboard(gdk_display_get_default());
+
+    // A bare handler rather than a control, so that nothing is left behind
+    // for later tests: the filter sees every event processed on this thread.
+    wxEvtHandler handler;
+
+    int clicks = 0,
+        keys = 0;
+    handler.Bind(wxEVT_BUTTON, [&clicks](wxCommandEvent&) { clicks++; });
+    handler.Bind(wxEVT_KEY_DOWN, [&keys](wxKeyEvent&) { keys++; });
+
+    const auto userActs = [&handler]()
+    {
+        wxCommandEvent click(wxEVT_BUTTON);
+        handler.ProcessEvent(click);
+
+        wxKeyEvent key(wxEVT_KEY_DOWN);
+        handler.ProcessEvent(key);
+    };
+
+    // The control: outside a read, the same events do reach the handlers.
+    userActs();
+    CHECK( clicks == 1 );
+    CHECK( keys == 1 );
+
+    gs_providerStalls = false;
+    gs_writesStarted = 0;
+    gs_duringRead = userActs;
+    wxON_BLOCK_EXIT_SET(gs_duringRead, std::function<void()>());
+
+    GdkContentProvider* const provider = GDK_CONTENT_PROVIDER(
+        g_object_new(wx_test_provider_get_type(), nullptr));
+    REQUIRE( gdk_clipboard_set_content(clipboard, provider) );
+    g_object_unref(provider);
+
+    {
+        wxClipboardLocker lockClip;
+        wxTextDataObject text;
+        CHECK( wxTheClipboard->GetData(text) );
+        CHECK( text.GetText() == "hello" );
+    }
+
+    // The read happened, and what was done during it went nowhere.
+    CHECK( gs_writesStarted == 1 );
+    CHECK( clicks == 1 );
+    CHECK( keys == 1 );
+
+    // And once it is over, input is handled again.
+    userActs();
+    CHECK( clicks == 2 );
+    CHECK( keys == 2 );
+
+    gdk_clipboard_set_content(clipboard, nullptr);
+    YieldForAWhile();
+}
+
+#endif // __WXGTK4__
 
 #ifdef __WXMSW__
 TEST_CASE("GUI::TextDataObject::TextFormat", "[guifuncs][dataobj]")
