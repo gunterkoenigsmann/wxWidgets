@@ -63,6 +63,9 @@
     #include "wx/scrolwin.h"
     #include "wx/gtk/private/wrapgtk.h"
     #include "wx/gtk/private/win_gtk.h"
+    #include "wx/private/access.h"
+    #include "wx/listctrl.h"
+    #include "wx/statusbr.h"
 
 #endif // __WXGTK4__
 
@@ -2284,7 +2287,14 @@ TEST_CASE("Window::AccessibleReentrantWalk", "[window][accessibility]")
     // child, or the checks below would pass for a tree nobody looked at.
     REQUIRE( stats.maxWalkDepth >= 1 );
 
-    const wxVector<wxString> types = acc->Walk();
+    // With a real AT-SPI context, wx builds the children from the event loop
+    // rather than inside the walk asking for them, see RequestChildren() in
+    // src/gtk/accessgtk.cpp, so let it run.
+    wxVector<wxString> types;
+    WaitFor("accessible children", [&]() {
+        types = acc->Walk();
+        return types.size() == size_t(ReentrantAccessible::CHILD_COUNT);
+    });
     REQUIRE( types.size() == size_t(ReentrantAccessible::CHILD_COUNT) );
     for ( const wxString& type : types )
         CHECK( type == "wxGtkAccChild" );
@@ -2312,6 +2322,72 @@ TEST_CASE("Window::AccessibleReentrantWalk", "[window][accessibility]")
     // them: with one level of nesting per child, a large wxGrid runs out of
     // stack, and each level walks the whole tree again.
     CHECK( stats.maxWalkDepth <= 2 );
+}
+
+TEST_CASE("Window::AccessibleChildBoundsInsideBorder",
+          "[window][accessibility]")
+{
+    // A wxAccessible with one child, which it places at a fixed point of the
+    // window's client area.
+    class OneChild : public wxAccessible
+    {
+    public:
+        explicit OneChild(wxWindow* win) : wxAccessible(win) { }
+
+        wxAccStatus GetChildCount(int* childCount) override
+        {
+            *childCount = 1;
+            return wxACC_OK;
+        }
+
+        wxAccStatus GetRole(int childId, wxAccRole* role) override
+        {
+            *role = childId == wxACC_SELF ? wxROLE_SYSTEM_LIST
+                                          : wxROLE_SYSTEM_LISTITEM;
+            return wxACC_OK;
+        }
+
+        wxAccStatus GetLocation(wxRect& rect, int childId) override
+        {
+            if ( childId == wxACC_SELF )
+                return wxACC_NOT_IMPLEMENTED;
+
+            rect = wxRect(GetWindow()->ClientToScreen(wxPoint(10, 5)),
+                          wxSize(50, 20));
+            return wxACC_OK;
+        }
+    };
+
+    auto win = make_unique<wxWindow>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                     wxDefaultPosition, wxSize(200, 100),
+                                     wxBORDER_SIMPLE);
+    auto* const acc = new OneChild(win.get());
+    win->SetAccessible(acc);
+    acc->Update();
+
+    GtkBorder border;
+    WX_PIZZA(win->GetConnectWidget())->get_border(border);
+
+    // The control: the case is only about something if there is a border.
+    REQUIRE( border.left > 0 );
+
+    GtkAccessible* child = nullptr;
+    WaitFor("accessible child", [&]() {
+        g_clear_object(&child);
+        child = gtk_accessible_get_first_accessible_child(
+                    GTK_ACCESSIBLE(win->GetConnectWidget()));
+        return child != nullptr;
+    });
+    REQUIRE( child );
+
+    // GTK wants the bounds relative to the widget, whose client area starts
+    // inside the border.
+    int x = -1, y = -1, w = -1, h = -1;
+    CHECK( gtk_accessible_get_bounds(child, &x, &y, &w, &h) );
+    CHECK( wxRect(x, y, w, h) ==
+            wxRect(10 + border.left, 5 + border.top, 50, 20) );
+
+    g_object_unref(child);
 }
 
 TEST_CASE("Window::AccessibleDestroyEvent", "[window][accessibility]")
@@ -2355,6 +2431,350 @@ TEST_CASE("Window::AccessibleDestroyEvent", "[window][accessibility]")
 }
 
 #endif // __WXGTK4__ && wxUSE_ACCESSIBILITY
+
+#ifdef __WXGTK4__
+
+// The functions in wx/private/access.h describe the parts of a custom-drawn
+// control that have no window of their own to the assistive technologies.
+// The library's own generic controls call them in every build, with or
+// without wxUSE_ACCESSIBILITY, and these tests check what GTK is told.
+
+namespace
+{
+
+// The accessible children of the window, as GTK walks them.
+std::vector<GtkAccessible*> GetAccessibleChildren(GtkAccessible* parent)
+{
+    std::vector<GtkAccessible*> children;
+    for ( GtkAccessible* child =
+            gtk_accessible_get_first_accessible_child(parent);
+          child; )
+    {
+        children.push_back(child);
+
+        GtkAccessible* const next =
+            gtk_accessible_get_next_accessible_sibling(child);
+        g_object_unref(child);
+        child = next;
+    }
+
+    // The window keeps them alive: the references dropped above were only
+    // the ones handed out by the walk.
+    return children;
+}
+
+std::vector<GtkAccessible*> GetAccessibleChildren(wxWindow* win)
+{
+    return GetAccessibleChildren(GTK_ACCESSIBLE(win->GetConnectWidget()));
+}
+
+// Whether the child is one of the elements rather than a real widget.
+bool IsElement(GtkAccessible* accessible)
+{
+    return !GTK_IS_WIDGET(accessible);
+}
+
+bool HasElementLabel(GtkAccessible* accessible, const char* label)
+{
+    char* const message = gtk_test_accessible_check_property(
+        accessible, GTK_ACCESSIBLE_PROPERTY_LABEL, label);
+    const bool ok = message == nullptr;
+    g_free(message);
+    return ok;
+}
+
+bool HasIntRelation(GtkAccessible* accessible,
+                    GtkAccessibleRelation relation, int value)
+{
+    char* const message =
+        gtk_test_accessible_check_relation(accessible, relation, value);
+    const bool ok = message == nullptr;
+    g_free(message);
+    return ok;
+}
+
+bool IsSelected(GtkAccessible* accessible)
+{
+    char* const message = gtk_test_accessible_check_state(
+        accessible, GTK_ACCESSIBLE_STATE_SELECTED, TRUE);
+    const bool ok = message == nullptr;
+    g_free(message);
+    return ok;
+}
+
+// Whether the widget names this element as the item standing in for it.
+bool IsActiveDescendant(GtkWidget* widget, GtkAccessible* accessible)
+{
+    char* const message = gtk_test_accessible_check_relation(
+        GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_RELATION_ACTIVE_DESCENDANT,
+        accessible);
+    const bool ok = message == nullptr;
+    g_free(message);
+    return ok;
+}
+
+wxRect GetBounds(GtkAccessible* accessible)
+{
+    int x = -1, y = -1, w = -1, h = -1;
+    if ( !gtk_accessible_get_bounds(accessible, &x, &y, &w, &h) )
+        return wxRect();
+    return wxRect(x, y, w, h);
+}
+
+} // anonymous namespace
+
+TEST_CASE("Window::AccessibleElements", "[window][accessibility]")
+{
+    auto win = make_unique<wxWindow>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                     wxDefaultPosition, wxSize(200, 100));
+    wxButton* const button = new wxButton(win.get(), wxID_ANY, "Button");
+
+    // The control: without elements, the window's children are its real
+    // ones, and the walk finds them -- otherwise "no elements" below would
+    // prove nothing.
+    std::vector<GtkAccessible*> children = GetAccessibleChildren(win.get());
+    REQUIRE( children.size() == 1 );
+    CHECK( children[0] == GTK_ACCESSIBLE(button->GetHandle()) );
+
+    wxPrivate::AccessibleElements elements;
+    elements.emplace_back("first", wxRect(0, 0, 50, 20));
+    elements.emplace_back("second", wxRect(50, 0, 60, 20));
+    wxPrivate::SetAccessibleElements(win.get(), elements);
+
+    children = GetAccessibleChildren(win.get());
+    REQUIRE( children.size() == 3 );
+    REQUIRE( IsElement(children[0]) );
+    REQUIRE( IsElement(children[1]) );
+    CHECK( children[2] == GTK_ACCESSIBLE(button->GetHandle()) );
+
+    CHECK( HasElementLabel(children[0], "first") );
+    CHECK( HasElementLabel(children[1], "second") );
+    CHECK( gtk_test_accessible_has_role(children[0],
+                                        GTK_ACCESSIBLE_ROLE_LABEL) );
+    CHECK( GetBounds(children[1]) == wxRect(50, 0, 60, 20) );
+
+    // Each element knows where it is, which GTK uses to find its index.
+    GtkAccessible* parent = gtk_accessible_get_accessible_parent(children[1]);
+    CHECK( parent == GTK_ACCESSIBLE(win->GetConnectWidget()) );
+    g_clear_object(&parent);
+
+    // Updating them keeps the objects, so that a screen reader positioned
+    // on one stays there.
+    GtkAccessible* const first = children[0];
+    elements.pop_back();
+    elements[0].label = "renamed";
+    wxPrivate::SetAccessibleElements(win.get(), elements);
+
+    children = GetAccessibleChildren(win.get());
+    REQUIRE( children.size() == 2 );
+    CHECK( children[0] == first );
+    CHECK( HasElementLabel(children[0], "renamed") );
+    CHECK( children[1] == GTK_ACCESSIBLE(button->GetHandle()) );
+
+    // An element GTK still holds on to answers harmlessly once removed.
+    g_object_ref(first);
+    wxPrivate::SetAccessibleElements(win.get(), {});
+
+    children = GetAccessibleChildren(win.get());
+    REQUIRE( children.size() == 1 );
+    CHECK( children[0] == GTK_ACCESSIBLE(button->GetHandle()) );
+
+    CHECK( gtk_accessible_get_accessible_parent(first) == nullptr );
+    CHECK( gtk_accessible_get_next_accessible_sibling(first) == nullptr );
+    g_object_unref(first);
+}
+
+TEST_CASE("Window::AccessibleElementsInsideBorder", "[window][accessibility]")
+{
+    auto win = make_unique<wxWindow>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                     wxDefaultPosition, wxSize(200, 100),
+                                     wxBORDER_SIMPLE);
+
+    GtkBorder border;
+    WX_PIZZA(win->GetConnectWidget())->get_border(border);
+
+    // The control: the case is only about something if there is a border.
+    REQUIRE( border.left > 0 );
+    REQUIRE( border.top > 0 );
+
+    wxPrivate::AccessibleElements elements;
+    elements.emplace_back("field", wxRect(10, 5, 50, 20));
+    wxPrivate::SetAccessibleElements(win.get(), elements);
+
+    const std::vector<GtkAccessible*>
+        children = GetAccessibleChildren(win.get());
+    REQUIRE( children.size() == 1 );
+
+    // GTK wants the bounds relative to the widget, and the element's are in
+    // client coordinates, which start inside the border.
+    CHECK( GetBounds(children[0]) ==
+            wxRect(10 + border.left, 5 + border.top, 50, 20) );
+}
+
+TEST_CASE("Window::AccessibleTable", "[window][accessibility]")
+{
+    auto win = make_unique<wxWindow>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                     wxDefaultPosition, wxSize(200, 100));
+    GtkWidget* const widget = win->GetConnectWidget();
+
+    wxPrivate::AccessibleRows rows;
+    for ( long n = 0; n < 3; n++ )
+    {
+        wxPrivate::AccessibleRow row(n + 10, wxRect(0, 20*n, 200, 20));
+        row.cells.emplace_back(wxString::Format("name %ld", n),
+                               wxRect(0, 20*n, 100, 20));
+        row.cells.emplace_back(wxString::Format("value %ld", n),
+                               wxRect(100, 20*n, 100, 20));
+        row.selected = n == 1;
+        rows.push_back(row);
+    }
+
+    wxPrivate::SetAccessibleTable(win.get(), rows, 50);
+
+    // The window says it is a list, in its role description: GTK does not
+    // let a widget's role change once it has an AT context.
+    char* const description = gtk_test_accessible_check_property(
+        GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_ROLE_DESCRIPTION,
+        "list");
+    CHECK( description == nullptr );
+    g_free(description);
+
+    const std::vector<GtkAccessible*>
+        children = GetAccessibleChildren(win.get());
+    REQUIRE( children.size() == 3 );
+
+    for ( size_t n = 0; n < children.size(); n++ )
+    {
+        INFO("row " << n);
+        GtkAccessible* const row = children[n];
+
+        CHECK( gtk_test_accessible_has_role(row,
+                                            GTK_ACCESSIBLE_ROLE_LIST_ITEM) );
+
+        // A row is read as a whole when it gets the focus.
+        CHECK( HasElementLabel(row,
+            wxString::Format("name %zu, value %zu", n, n).utf8_str()) );
+
+        // Its place is in the whole control, not among the rows shown.
+        CHECK( HasIntRelation(row, GTK_ACCESSIBLE_RELATION_POS_IN_SET,
+                              int(n) + 11) );
+        CHECK( HasIntRelation(row, GTK_ACCESSIBLE_RELATION_SET_SIZE, 50) );
+
+        CHECK( IsSelected(row) == (n == 1) );
+
+        const std::vector<GtkAccessible*> cells = GetAccessibleChildren(row);
+        REQUIRE( cells.size() == 2 );
+        CHECK( HasElementLabel(cells[1],
+                    wxString::Format("value %zu", n).utf8_str()) );
+
+        // Relative to the row, which is the cell's parent.
+        CHECK( GetBounds(cells[1]) == wxRect(100, 0, 100, 20) );
+    }
+
+    // The current row is the active descendant, the ARIA way of saying which
+    // item of a composite widget stands in for it.
+    wxPrivate::SetAccessibleCurrentRow(win.get(), 11);
+    CHECK( IsActiveDescendant(widget, children[1]) );
+
+    wxPrivate::SetAccessibleCurrentRow(win.get(), 12);
+    CHECK( IsActiveDescendant(widget, children[2]) );
+    CHECK( !IsActiveDescendant(widget, children[1]) );
+
+    // Focus is a state GTK asks for, and only the current row has it, and
+    // only while the window has the focus.
+    win->SetFocus();
+    if ( WaitFor("window to get focus",
+                 [&]() { return wxWindow::FindFocus() == win.get(); }) )
+    {
+        CHECK( gtk_accessible_get_platform_state(children[2],
+                    GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSED) );
+        CHECK( !gtk_accessible_get_platform_state(children[1],
+                    GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSED) );
+    }
+
+    // Scrolling changes which rows are shown, and the selection moves.
+    rows.erase(rows.begin());
+    rows[0].selected = false;
+    wxPrivate::SetAccessibleTable(win.get(), rows, 50);
+
+    const std::vector<GtkAccessible*> after = GetAccessibleChildren(win.get());
+    REQUIRE( after.size() == 2 );
+    CHECK( !IsSelected(after[0]) );
+    CHECK( HasIntRelation(after[0], GTK_ACCESSIBLE_RELATION_POS_IN_SET, 12) );
+
+    wxPrivate::SetAccessibleCurrentRow(win.get(), -1);
+    CHECK( !IsActiveDescendant(widget, after[1]) );
+}
+
+#if wxUSE_STATUSBAR
+
+TEST_CASE("wxStatusBar::AccessibleFields", "[window][accessibility]")
+{
+    auto frame = make_unique<wxFrame>(nullptr, wxID_ANY, "status bar");
+    wxStatusBar* const sb = frame->CreateStatusBar(2);
+    sb->SetStatusText("left field", 0);
+    sb->SetStatusText("right field", 1);
+    frame->Show();
+
+    // The status bar fields are drawn, not windows, and this is all a screen
+    // reader can know about them.
+    std::vector<GtkAccessible*> fields;
+    WaitFor("status bar fields", [&]() {
+        fields = GetAccessibleChildren(sb);
+        return fields.size() == 2;
+    });
+
+    REQUIRE( fields.size() == 2 );
+    CHECK( HasElementLabel(fields[0], "left field") );
+    CHECK( HasElementLabel(fields[1], "right field") );
+
+    sb->SetStatusText("changed", 1);
+    CHECK( HasElementLabel(GetAccessibleChildren(sb)[1], "changed") );
+}
+
+#endif // wxUSE_STATUSBAR
+
+#if wxUSE_LISTCTRL
+
+TEST_CASE("wxListCtrl::AccessibleRows", "[window][accessibility]")
+{
+    auto list = make_unique<wxListCtrl>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                        wxDefaultPosition, wxSize(300, 200),
+                                        wxLC_REPORT);
+    list->AppendColumn("Name");
+    list->AppendColumn("Value");
+    for ( int n = 0; n < 3; n++ )
+    {
+        list->InsertItem(n, wxString::Format("item %d", n));
+        list->SetItem(n, 1, wxString::Format("value %d", n));
+    }
+
+    // The items are described when they are drawn, by the window inside the
+    // control showing them.
+    list->Refresh();
+
+    std::vector<GtkAccessible*> rows;
+    WaitFor("list rows", [&]() {
+        rows.clear();
+        for ( wxWindow* child : list->GetChildren() )
+        {
+            for ( GtkAccessible* acc : GetAccessibleChildren(child) )
+            {
+                if ( IsElement(acc) )
+                    rows.push_back(acc);
+            }
+        }
+        return rows.size() == 3;
+    });
+
+    REQUIRE( rows.size() == 3 );
+    CHECK( HasElementLabel(rows[2], "item 2, value 2") );
+    CHECK( HasIntRelation(rows[2], GTK_ACCESSIBLE_RELATION_SET_SIZE, 3) );
+}
+
+#endif // wxUSE_LISTCTRL
+
+#endif // __WXGTK4__
 
 #if defined(__WXGTK4__) && wxUSE_SCROLLBAR
 

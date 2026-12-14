@@ -157,6 +157,19 @@ there are no later corrections to fold in, because each file appears once.
 
 ## What it is based on
 
+The latest cut is on `083d5055` (13 December), upstream master 140 commits
+after the `9dae5ace16` cut. It is on the fork as `upstream-series-083d5055/*`
+and was cut from the head of #290, i.e. the port merged with that base (#289)
+plus the GTK 4 implementation of upstream's private accessibility API. The
+26 commits of step 1 cherry-picked onto the new base unchanged. Two commits
+were added, which makes 28: the HandleOnScroll() fix that stores the scroll
+position it computed, and the declaration of the private accessibility
+functions for GTK 4. The split loses nothing (the same `git diff` as below is
+empty), and all 18 steps build under GTK+ 3 with
+`build/tools/build-upstream-series.sh`.
+
+The cuts before are described below, newest first.
+
 The series starts at `73d90e3` (30 October), upstream master 161 commits
 after 3.3.4. The port branch was merged with it first (#278), so this applies
 to master as it stands. Four files conflicted in that merge; the resolutions

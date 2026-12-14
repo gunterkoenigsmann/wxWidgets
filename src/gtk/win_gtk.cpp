@@ -59,31 +59,485 @@ struct wxPizzaChild
 
 static GtkWidgetClass* parent_class;
 
-#if defined(__WXGTK4__) && wxUSE_ACCESSIBILITY
+#if defined(wxHAS_GTK_ACCESSIBLE) || defined(__WXGTK4__)
+
+namespace
+{
+
+// Register a new static type with the name based on the given one but unique:
+// this is needed in case several copies of wxWidgets are loaded into the same
+// process, see also wxPizza::type().
+GType RegisterUniqueType(GType parent, const char* baseName, const GTypeInfo& info)
+{
+    const char* name = baseName;
+    char buf[64];
+    for (unsigned i = 0; g_type_from_name(name); i++)
+    {
+        g_snprintf(buf, sizeof(buf), "%s%u", baseName, i);
+        name = buf;
+    }
+
+    return g_type_register_static(parent, name, &info, GTypeFlags(0));
+}
+
+} // anonymous namespace
+
+#endif // wxHAS_GTK_ACCESSIBLE || __WXGTK4__
+
+#ifdef __WXGTK4__
 // ----------------------------------------------------------------------------
 // accessibility
 // ----------------------------------------------------------------------------
 //
 // wxPizza is the widget behind every custom-drawn wx control, so it is where
 // the parts of such a control that have no window of their own -- a wxGrid
-// cell, a wxDataViewCtrl item -- have to be attached. GTK4 asks a widget for
-// its first accessible child through the GtkAccessible interface, and only a
-// re-implementation of that interface can answer with something that is not a
-// widget, so wxPizza implements it too and defers to GtkWidget for everything
-// else.
+// cell, a wxDataViewCtrl item, a status bar field -- have to be attached. GTK4
+// asks a widget for its first accessible child through the GtkAccessible
+// interface, and only a re-implementation of that interface can answer with
+// something that is not a widget, so wxPizza implements it too and defers to
+// GtkWidget for everything else.
+//
+// Two things can supply such children: a wxAccessible, when the library is
+// built with wxUSE_ACCESSIBILITY (see src/gtk/accessgtk.cpp), and the
+// functions in wx/private/access.h, which the library's own generic controls
+// call whatever the build options. The latter are implemented here.
+//
+// Each element passed to those functions becomes a wxPizzaA11yElement, a
+// plain GObject implementing GtkAccessible, and a table row has its cells as
+// children of its own. The elements come before the window's real children,
+// rather than after them as under GTK+ 3: the last element's next sibling is
+// the first real child, and nothing can be put after the last real child,
+// whose next sibling GTK takes from the widget tree.
+//
+// None of these objects is ever given to
+// gtk_accessible_set_accessible_parent(). As long as no parent was set that
+// way, GTK answers the parent and the next sibling from the interface vfuncs,
+// and the vfuncs below answer from the arrays the elements are kept in, so the
+// tree GTK walks is always the one those arrays describe. It also keeps GTK
+// from realizing anything while the arrays are being changed, which since GTK
+// 4.18 is what setting a parent does: see the note on re-entrancy in
+// src/gtk/accessgtk.cpp.
 
 static GtkAccessibleInterface* parent_accessible_iface;
 
+namespace
+{
+
+// What the functions in wx/private/access.h set for one window, kept on its
+// wxPizza widget.
+struct wxPizzaA11yData;
+
+} // anonymous namespace
+
 extern "C" {
+
+struct wxPizzaA11yElement
+{
+    GObject parent;
+
+    // The window this element belongs to, or null once it has been removed
+    // from it: GTK may keep a reference to an element for longer than wx does,
+    // and it must then answer harmlessly.
+    wxPizzaA11yData* data;
+
+    // The element whose child this is, or null for a child of the window.
+    wxPizzaA11yElement* container;
+
+    // Our own children, all of which we own.
+    GPtrArray* children;
+
+    GtkATContext* context;
+    GtkAccessibleRole role;
+
+    // What was last pushed to GTK, to avoid pushing it again.
+    wxString* label;
+    bool selected;
+
+    // Rectangle in the client coordinates of the window.
+    GdkRectangle rect;
+
+    // Index of the row in the control for the table rows or -1 otherwise.
+    long row;
+};
+
+struct wxPizzaA11yElementClass
+{
+    GObjectClass parent;
+};
+
+static GType wxPizzaA11yElement_get_type();
+
+} // extern "C"
+
+#define WX_PIZZA_A11Y_ELEMENT(obj) \
+    G_TYPE_CHECK_INSTANCE_CAST(obj, wxPizzaA11yElement_get_type(), \
+                               wxPizzaA11yElement)
+
+namespace
+{
+
+// Key of wxPizzaA11yData on the widget.
+const char* const wxPIZZA_A11Y_DATA = "wx-pizza-a11y-data";
+
+struct wxPizzaA11yData
+{
+    explicit wxPizzaA11yData(wxWindow* win_) : win(win_)
+    {
+        elements = g_ptr_array_new();
+    }
+
+    ~wxPizzaA11yData();
+
+    wxWindow* const win;
+
+    // Array of wxPizzaA11yElement objects, all of which we own.
+    GPtrArray* elements;
+
+    // Total number of rows if the window is shown as a table or -1.
+    long numRows = -1;
+
+    // The current row of the table or -1.
+    long currentRow = -1;
+};
+
+// Remove the element from its parent, recursively, and release it.
+void DetachElement(wxPizzaA11yElement* element)
+{
+    element->data = nullptr;
+    element->container = nullptr;
+    g_object_unref(element);
+}
+
+wxPizzaA11yData::~wxPizzaA11yData()
+{
+    // Taken out of the array before any is released: releasing one can make
+    // GTK walk the tree, and the walk must not find the others.
+    GPtrArray* const old = elements;
+    elements = g_ptr_array_new();
+
+    for ( guint n = 0; n < old->len; n++ )
+        DetachElement(WX_PIZZA_A11Y_ELEMENT(g_ptr_array_index(old, n)));
+    g_ptr_array_free(old, TRUE);
+    g_ptr_array_free(elements, TRUE);
+}
+
+wxPizzaA11yData* GetA11yData(GtkWidget* widget)
+{
+    return static_cast<wxPizzaA11yData*>(
+        g_object_get_data(G_OBJECT(widget), wxPIZZA_A11Y_DATA));
+}
+
+GtkWidget* GetElementWidget(const wxPizzaA11yElement* element)
+{
+    return element->data ? element->data->win->m_wxwindow : nullptr;
+}
+
+// The array holding the given element, or null if it was removed.
+GPtrArray* GetSiblings(const wxPizzaA11yElement* element)
+{
+    if ( element->container )
+        return element->container->children;
+
+    return element->data ? element->data->elements : nullptr;
+}
+
+// Return a new reference to the n-th element of the array, or null.
+GtkAccessible* RefElement(const GPtrArray* array, guint n)
+{
+    if ( !array || n >= array->len )
+        return nullptr;
+
+    return GTK_ACCESSIBLE(g_object_ref(g_ptr_array_index(array, n)));
+}
+
+GtkAccessible* FindRowElement(wxPizzaA11yData* data, long row)
+{
+    if ( row == -1 )
+        return nullptr;
+
+    const GPtrArray* const elements = data->elements;
+    for ( guint n = 0; n < elements->len; n++ )
+    {
+        wxPizzaA11yElement* const element =
+            WX_PIZZA_A11Y_ELEMENT(g_ptr_array_index(elements, n));
+        if ( element->row == row )
+            return GTK_ACCESSIBLE(element);
+    }
+
+    return nullptr;
+}
+
+bool IsCurrentRow(const wxPizzaA11yElement* element)
+{
+    return element->row != -1 && element->data &&
+            element->data->currentRow == element->row;
+}
+
+} // anonymous namespace
+
+extern "C" {
+
+static GtkATContext* element_get_at_context(GtkAccessible* accessible)
+{
+    wxPizzaA11yElement* const element = WX_PIZZA_A11Y_ELEMENT(accessible);
+
+    if ( !element->context && element->data )
+    {
+        GtkWidget* const widget = GetElementWidget(element);
+        element->context = gtk_at_context_create(
+            element->role, accessible, gtk_widget_get_display(widget));
+    }
+
+    return element->context ? GTK_AT_CONTEXT(g_object_ref(element->context))
+                            : nullptr;
+}
+
+static gboolean
+element_get_platform_state(GtkAccessible* accessible,
+                           GtkAccessiblePlatformState state)
+{
+    const wxPizzaA11yElement* const element = WX_PIZZA_A11Y_ELEMENT(accessible);
+
+    // Only the table rows can be focused: the other elements are labels.
+    if ( element->row == -1 || !element->data )
+        return FALSE;
+
+    switch ( state )
+    {
+        case GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSABLE:
+            return TRUE;
+
+        case GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSED:
+            return IsCurrentRow(element) &&
+                    wxWindow::FindFocus() == element->data->win;
+
+        case GTK_ACCESSIBLE_PLATFORM_STATE_ACTIVE:
+            return FALSE;
+    }
+
+    return FALSE;
+}
+
+static GtkAccessible*
+element_get_accessible_parent(GtkAccessible* accessible)
+{
+    const wxPizzaA11yElement* const element = WX_PIZZA_A11Y_ELEMENT(accessible);
+
+    if ( element->container )
+        return GTK_ACCESSIBLE(g_object_ref(element->container));
+
+    GtkWidget* const widget = GetElementWidget(element);
+    return widget ? GTK_ACCESSIBLE(g_object_ref(widget)) : nullptr;
+}
+
+static GtkAccessible*
+element_get_first_accessible_child(GtkAccessible* accessible)
+{
+    return RefElement(WX_PIZZA_A11Y_ELEMENT(accessible)->children, 0);
+}
+
+static GtkAccessible*
+element_get_next_accessible_sibling(GtkAccessible* accessible)
+{
+    const wxPizzaA11yElement* const element = WX_PIZZA_A11Y_ELEMENT(accessible);
+
+    const GPtrArray* const siblings = GetSiblings(element);
+    if ( !siblings )
+        return nullptr;
+
+    guint index;
+    if ( !g_ptr_array_find(const_cast<GPtrArray*>(siblings), element, &index) )
+        return nullptr;
+
+    if ( index + 1 < siblings->len )
+        return RefElement(siblings, index + 1);
+
+    // The window's real children follow its last element.
+    if ( !element->container )
+    {
+        GtkWidget* const widget = GetElementWidget(element);
+        return parent_accessible_iface->get_first_accessible_child(
+                    GTK_ACCESSIBLE(widget));
+    }
+
+    return nullptr;
+}
+
+static gboolean element_get_bounds(GtkAccessible* accessible,
+                                   int* x, int* y, int* width, int* height)
+{
+    const wxPizzaA11yElement* const element = WX_PIZZA_A11Y_ELEMENT(accessible);
+
+    GtkWidget* const widget = GetElementWidget(element);
+    if ( !widget )
+        return FALSE;
+
+    // GTK wants the bounds relative to the parent: the containing element,
+    // or the widget, whose client area starts inside its border.
+    int xOrigin, yOrigin;
+    if ( element->container )
+    {
+        xOrigin = element->container->rect.x;
+        yOrigin = element->container->rect.y;
+    }
+    else
+    {
+        GtkBorder border;
+        WX_PIZZA(widget)->get_border(border);
+
+        const wxPoint pt = element->data->win->GetClientAreaOrigin();
+        xOrigin = -(border.left + pt.x);
+        yOrigin = -(border.top + pt.y);
+    }
+
+    *x = element->rect.x - xOrigin;
+    *y = element->rect.y - yOrigin;
+    *width = element->rect.width;
+    *height = element->rect.height;
+
+    return TRUE;
+}
+
+static void element_accessible_init(void* g_iface, void*)
+{
+    GtkAccessibleInterface* const iface =
+        static_cast<GtkAccessibleInterface*>(g_iface);
+
+    iface->get_at_context = element_get_at_context;
+    iface->get_platform_state = element_get_platform_state;
+    iface->get_accessible_parent = element_get_accessible_parent;
+    iface->get_first_accessible_child = element_get_first_accessible_child;
+    iface->get_next_accessible_sibling = element_get_next_accessible_sibling;
+    iface->get_bounds = element_get_bounds;
+}
+
+// GtkAccessible declares an "accessible-role" property, and GObject requires
+// every implementer of an interface to install the interface's properties.
+enum { ELEMENT_PROP_ROLE = 1 };
+
+static void element_get_property(GObject* object, guint id,
+                                 GValue* value, GParamSpec* pspec)
+{
+    switch ( id )
+    {
+        case ELEMENT_PROP_ROLE:
+            g_value_set_enum(value, WX_PIZZA_A11Y_ELEMENT(object)->role);
+            break;
+
+        default:
+            G_OBJECT_WARN_INVALID_PROPERTY_ID(object, id, pspec);
+    }
+}
+
+static void element_set_property(GObject* object, guint id,
+                                 const GValue* value, GParamSpec* pspec)
+{
+    switch ( id )
+    {
+        case ELEMENT_PROP_ROLE:
+            WX_PIZZA_A11Y_ELEMENT(object)->role =
+                GtkAccessibleRole(g_value_get_enum(value));
+            break;
+
+        default:
+            G_OBJECT_WARN_INVALID_PROPERTY_ID(object, id, pspec);
+    }
+}
+
+static void element_dispose(GObject* object)
+{
+    wxPizzaA11yElement* const element = WX_PIZZA_A11Y_ELEMENT(object);
+
+    // As in ~wxPizzaA11yData(): out of the array before any is released.
+    GPtrArray* const children = element->children;
+    element->children = g_ptr_array_new();
+    for ( guint n = 0; n < children->len; n++ )
+        DetachElement(WX_PIZZA_A11Y_ELEMENT(g_ptr_array_index(children, n)));
+    g_ptr_array_free(children, TRUE);
+
+    g_clear_object(&element->context);
+
+    G_OBJECT_CLASS(g_type_class_peek_parent(G_OBJECT_GET_CLASS(object)))
+        ->dispose(object);
+}
+
+static void element_finalize(GObject* object)
+{
+    wxPizzaA11yElement* const element = WX_PIZZA_A11Y_ELEMENT(object);
+
+    g_ptr_array_free(element->children, TRUE);
+    delete element->label;
+
+    G_OBJECT_CLASS(g_type_class_peek_parent(G_OBJECT_GET_CLASS(object)))
+        ->finalize(object);
+}
+
+static void element_init(GTypeInstance* instance, void*)
+{
+    wxPizzaA11yElement* const element = WX_PIZZA_A11Y_ELEMENT(instance);
+
+    element->children = g_ptr_array_new();
+    element->label = new wxString;
+    element->role = GTK_ACCESSIBLE_ROLE_LABEL;
+    element->row = -1;
+}
+
+static void element_class_init(void* g_class, void*)
+{
+    GObjectClass* const gobject_class = G_OBJECT_CLASS(g_class);
+
+    gobject_class->dispose = element_dispose;
+    gobject_class->finalize = element_finalize;
+    gobject_class->get_property = element_get_property;
+    gobject_class->set_property = element_set_property;
+
+    g_object_class_override_property(gobject_class, ELEMENT_PROP_ROLE,
+                                     "accessible-role");
+}
+
+static GType wxPizzaA11yElement_get_type()
+{
+    static GType type;
+    if ( type == 0 )
+    {
+        const GTypeInfo info = {
+            sizeof(wxPizzaA11yElementClass),
+            nullptr, nullptr,
+            element_class_init,
+            nullptr, nullptr,
+            sizeof(wxPizzaA11yElement), 0,
+            element_init,
+            nullptr
+        };
+        type = RegisterUniqueType(G_TYPE_OBJECT, "wxPizzaA11yElement", info);
+
+        const GInterfaceInfo iface_info = {
+            element_accessible_init, nullptr, nullptr
+        };
+        g_type_add_interface_static(type, GTK_TYPE_ACCESSIBLE, &iface_info);
+    }
+
+    return type;
+}
 
 static GtkAccessible* pizza_get_first_accessible_child(GtkAccessible* accessible)
 {
-    if ( GtkAccessible* const child =
-            wxGTKPizzaGetFirstAccessibleChild(GTK_WIDGET(accessible)) )
-        return child;
+    GtkWidget* const widget = GTK_WIDGET(accessible);
 
-    // No wxAccessible with children here, so this is an ordinary widget with
-    // ordinary widget children.
+#if wxUSE_ACCESSIBILITY
+    if ( GtkAccessible* const
+            child = wxGTKPizzaGetFirstAccessibleChild(widget) )
+        return child;
+#endif // wxUSE_ACCESSIBILITY
+
+    if ( wxPizzaA11yData* const data = GetA11yData(widget) )
+    {
+        if ( GtkAccessible* const element = RefElement(data->elements, 0) )
+            return element;
+    }
+
+    // Nothing virtual here, so this is an ordinary widget with ordinary
+    // widget children.
     return parent_accessible_iface->get_first_accessible_child(accessible);
 }
 
@@ -114,7 +568,311 @@ static void pizza_accessible_init(void* g_iface, void*)
 }
 
 } // extern "C"
-#endif // __WXGTK4__ && wxUSE_ACCESSIBILITY
+
+namespace
+{
+
+// Description of an element used by SyncElements() below.
+struct ElementInfo
+{
+    ElementInfo(GtkAccessibleRole role_, const wxString& label_,
+                const wxRect& rect_)
+        : role(role_), label(label_), rect(rect_)
+    {
+    }
+
+    GtkAccessibleRole role;
+    wxString label;
+    wxRect rect;
+    long row = -1;
+    bool selected = false;
+    std::vector<ElementInfo> children;
+};
+
+void SyncElements(wxPizzaA11yData* data, wxPizzaA11yElement* container,
+                  const std::vector<ElementInfo>& infos);
+
+// Push what the info says into the element's AT context, but only what
+// changed: every push is a notification to the assistive technologies.
+void UpdateElement(wxPizzaA11yElement* element, const ElementInfo& info)
+{
+    GtkAccessible* const accessible = GTK_ACCESSIBLE(element);
+
+    element->rect.x = info.rect.x;
+    element->rect.y = info.rect.y;
+    element->rect.width = info.rect.width;
+    element->rect.height = info.rect.height;
+
+    if ( *element->label != info.label )
+    {
+        *element->label = info.label;
+        gtk_accessible_update_property(accessible,
+                                       GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                       info.label.utf8_str().data(),
+                                       -1);
+    }
+
+    if ( info.row != -1 )
+    {
+        if ( element->row != info.row )
+        {
+            // Let the assistive technologies know the position of the row in
+            // the entire control, as only some of its rows are elements.
+            gtk_accessible_update_relation(accessible,
+                                           GTK_ACCESSIBLE_RELATION_POS_IN_SET,
+                                           int(info.row + 1),
+                                           -1);
+        }
+
+        if ( element->row != info.row || element->selected != info.selected )
+        {
+            gtk_accessible_update_state(accessible,
+                                        GTK_ACCESSIBLE_STATE_SELECTED,
+                                        info.selected ? TRUE : FALSE,
+                                        -1);
+        }
+
+        if ( element->data && element->data->numRows != -1 )
+        {
+            gtk_accessible_update_relation(accessible,
+                                           GTK_ACCESSIBLE_RELATION_SET_SIZE,
+                                           int(element->data->numRows),
+                                           -1);
+        }
+    }
+
+    element->row = info.row;
+    element->selected = info.selected;
+
+    SyncElements(element->data, element, info.children);
+}
+
+wxPizzaA11yElement* NewElement(wxPizzaA11yData* data,
+                               wxPizzaA11yElement* container,
+                               GtkAccessibleRole role)
+{
+    // The role has to be known before the AT context is made, and cannot be
+    // changed afterwards.
+    wxPizzaA11yElement* const element = WX_PIZZA_A11Y_ELEMENT(
+        g_object_new(wxPizzaA11yElement_get_type(),
+                     "accessible-role", role,
+                     nullptr));
+
+    element->data = data;
+    element->container = container;
+
+    return element;
+}
+
+void SyncElements(wxPizzaA11yData* data, wxPizzaA11yElement* container,
+                  const std::vector<ElementInfo>& infos)
+{
+    GPtrArray* const current = container ? container->children
+                                         : data->elements;
+    const guint numNew = guint(infos.size());
+
+    // Update the existing elements in place rather than replacing them, as
+    // this preserves the position of the screen reader in them -- unless the
+    // role differs, as it cannot be changed.
+    for ( guint n = 0; n < current->len && n < numNew; n++ )
+    {
+        wxPizzaA11yElement* element =
+            WX_PIZZA_A11Y_ELEMENT(g_ptr_array_index(current, n));
+        if ( element->role != infos[n].role )
+        {
+            wxPizzaA11yElement* const replacement =
+                NewElement(data, container, infos[n].role);
+            current->pdata[n] = replacement;
+            DetachElement(element);
+            element = replacement;
+        }
+
+        UpdateElement(element, infos[n]);
+    }
+
+    // Remove the extra elements, if any, starting from the end.
+    while ( current->len > numNew )
+    {
+        const guint n = current->len - 1;
+
+        wxPizzaA11yElement* const element =
+            WX_PIZZA_A11Y_ELEMENT(g_ptr_array_index(current, n));
+        g_ptr_array_remove_index(current, n);
+
+        DetachElement(element);
+    }
+
+    // And add the new ones. Each is in the array before anything is pushed
+    // to it, so that a walk started by the push finds it where it belongs.
+    for ( guint n = current->len; n < numNew; n++ )
+    {
+        wxPizzaA11yElement* const element =
+            NewElement(data, container, infos[n].role);
+        g_ptr_array_add(current, element);
+
+        UpdateElement(element, infos[n]);
+    }
+}
+
+wxPizzaA11yData* GetWindowA11yData(wxWindow* win)
+{
+    GtkWidget* const widget = win->m_wxwindow;
+    if ( !widget || !WX_IS_PIZZA(widget) )
+        return nullptr;
+
+    wxPizzaA11yData* data = GetA11yData(widget);
+    if ( !data )
+    {
+        data = new wxPizzaA11yData(win);
+        g_object_set_data_full(G_OBJECT(widget), wxPIZZA_A11Y_DATA, data,
+                               [](void* p)
+                               {
+                                   delete static_cast<wxPizzaA11yData*>(p);
+                               });
+    }
+
+    return data;
+}
+
+// Point the widget at the element that stands in for it, which is how ARIA
+// says which item of a composite control has the focus.
+void SetActiveDescendant(GtkWidget* widget, GtkAccessible* element)
+{
+    if ( element )
+    {
+        gtk_accessible_update_relation(
+            GTK_ACCESSIBLE(widget),
+            GTK_ACCESSIBLE_RELATION_ACTIVE_DESCENDANT, element,
+            -1);
+    }
+    else
+    {
+        gtk_accessible_reset_relation(
+            GTK_ACCESSIBLE(widget),
+            GTK_ACCESSIBLE_RELATION_ACTIVE_DESCENDANT);
+    }
+}
+
+} // anonymous namespace
+
+void
+wxPrivate::SetAccessibleElements(wxWindow* win, const AccessibleElements& elements)
+{
+    // Don't create anything for a window that never had any elements.
+    if ( elements.empty() && win->m_wxwindow && !GetA11yData(win->m_wxwindow) )
+        return;
+
+    wxPizzaA11yData* const data = GetWindowA11yData(win);
+    if ( !data )
+        return;
+
+    std::vector<ElementInfo> infos;
+    infos.reserve(elements.size());
+    for ( const auto& e : elements )
+        infos.emplace_back(GTK_ACCESSIBLE_ROLE_LABEL, e.label, e.rect);
+
+    SyncElements(data, nullptr, infos);
+}
+
+void
+wxPrivate::SetAccessibleTable(wxWindow* win, const AccessibleRows& rows, long numRows)
+{
+    wxPizzaA11yData* const data = GetWindowA11yData(win);
+    if ( !data )
+        return;
+
+    GtkWidget* const widget = win->m_wxwindow;
+
+    // The list roles and not the table ones, as under GTK+ 3, and for the
+    // same reason: the table ones promise a grid of cells with row and
+    // column indices, which this doesn't describe.
+    //
+    // The window's own role cannot be changed once GTK has made its AT
+    // context, which it has long before a control has rows to describe, and
+    // there is no public way to ask whether it has. So, as for a
+    // wxAccessible's role, the role's name goes into the role description.
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget),
+                                   GTK_ACCESSIBLE_PROPERTY_ROLE_DESCRIPTION,
+                                   "list",
+                                   -1);
+
+    data->numRows = numRows;
+
+    std::vector<ElementInfo> infos;
+    infos.reserve(rows.size());
+    for ( const auto& row : rows )
+    {
+        // The row label is used by the screen readers when the row is
+        // focused, so it must contain the text of all of its cells.
+        wxString label;
+        for ( const auto& cell : row.cells )
+        {
+            if ( cell.label.empty() )
+                continue;
+
+            if ( !label.empty() )
+                label += ", ";
+            label += cell.label;
+        }
+
+        infos.emplace_back(GTK_ACCESSIBLE_ROLE_LIST_ITEM, label, row.rect);
+
+        ElementInfo& info = infos.back();
+        info.row = row.index;
+        info.selected = row.selected;
+
+        // Only create the cells if there is more than one of them, otherwise
+        // the only cell would just duplicate the row itself.
+        if ( row.cells.size() > 1 )
+        {
+            info.children.reserve(row.cells.size());
+            for ( const auto& cell : row.cells )
+            {
+                info.children.emplace_back(GTK_ACCESSIBLE_ROLE_LABEL,
+                                           cell.label, cell.rect);
+            }
+        }
+    }
+
+    SyncElements(data, nullptr, infos);
+
+    // The current row may only now have an element, or may have lost it.
+    SetActiveDescendant(widget, FindRowElement(data, data->currentRow));
+}
+
+void
+wxPrivate::SetAccessibleCurrentRow(wxWindow* win, long row)
+{
+    wxPizzaA11yData* const data = GetWindowA11yData(win);
+    if ( !data || data->currentRow == row )
+        return;
+
+    GtkAccessible* const old = FindRowElement(data, data->currentRow);
+
+    data->currentRow = row;
+
+    GtkAccessible* const current = FindRowElement(data, row);
+    SetActiveDescendant(win->m_wxwindow, current);
+
+#if GTK_CHECK_VERSION(4,18,0)
+    // Focus is a platform state, which GTK pulls; before 4.18 there was no
+    // way to tell it that it changed, and the active descendant above is all
+    // an assistive technology gets.
+    if ( gtk_check_version(4, 18, 0) == nullptr )
+    {
+        if ( old )
+            gtk_accessible_update_platform_state(
+                old, GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSED);
+        if ( current )
+            gtk_accessible_update_platform_state(
+                current, GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSED);
+    }
+#else
+    wxUnusedVar(old);
+#endif
+}
+
+#endif // __WXGTK4__
 
 #ifdef __WXGTK3__
 enum {
@@ -141,27 +899,6 @@ enum {
     Each of these elements is represented by a wxPizzaAccessibleElement object,
     which can have children of its own, e.g. a table row has its cells.
 */
-
-namespace
-{
-
-// Register a new static type with the name based on the given one but unique:
-// this is needed in case several copies of wxWidgets are loaded into the same
-// process, see also wxPizza::type().
-GType RegisterUniqueType(GType parent, const char* baseName, const GTypeInfo& info)
-{
-    const char* name = baseName;
-    char buf[64];
-    for (unsigned i = 0; g_type_from_name(name); i++)
-    {
-        g_snprintf(buf, sizeof(buf), "%s%u", baseName, i);
-        name = buf;
-    }
-
-    return g_type_register_static(parent, name, &info, GTypeFlags(0));
-}
-
-} // anonymous namespace
 
 extern "C" {
 
@@ -1526,7 +2263,7 @@ static void class_init(void* g_class, void*)
     widget_class->realize = pizza_realize;
     widget_class->show = pizza_show;
     widget_class->hide = pizza_hide;
-#if defined(__WXGTK4__) && wxUSE_ACCESSIBILITY
+#ifdef __WXGTK4__
     pizza_set_default_accessible_role(widget_class);
 #endif
 #ifndef __WXGTK4__
@@ -1651,7 +2388,7 @@ GType wxPizza::type()
         const GInterfaceInfo interface_info = { nullptr, nullptr, nullptr };
         g_type_add_interface_static(type, GTK_TYPE_SCROLLABLE, &interface_info);
 #endif
-#if defined(__WXGTK4__) && wxUSE_ACCESSIBILITY
+#ifdef __WXGTK4__
         const GInterfaceInfo accessible_info =
             { pizza_accessible_init, nullptr, nullptr };
         g_type_add_interface_static(type, GTK_TYPE_ACCESSIBLE, &accessible_info);
