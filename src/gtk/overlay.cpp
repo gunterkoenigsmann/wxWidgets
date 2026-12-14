@@ -37,8 +37,9 @@ public:
     cairo_t* m_cr;
     wxRect m_rect;
 #ifdef __WXGTK4__
-    // Where the overlay widget has actually been placed, so that repeating the
-    // same position can be skipped: see PositionOverlay().
+    // Where the overlay widget has actually been placed, in wxPizza's terms,
+    // so that repeating the same position can be skipped: see
+    // PositionOverlay().
     wxRect m_placedRect;
 #endif
 };
@@ -313,6 +314,20 @@ void wxOverlayImpl::PositionOverlay(GtkWidget* target)
 
     wxPizza* const pizza = WX_PIZZA(target);
 
+    // m_rect is where the overlay is on screen, in the device coordinates of
+    // the DC it was drawn on, while wxPizza takes the position of a child in
+    // right-to-left layout as the distance from the right edge and mirrors it
+    // itself. So hand it the position mirrored back.
+    wxRect rect = m_rect;
+    if ( gtk_widget_get_direction(target) == GTK_TEXT_DIR_RTL )
+    {
+        GtkBorder border;
+        pizza->get_border(border);
+        const int clientWidth =
+            gtk_widget_get_width(target) - border.left - border.right;
+        rect.x = clientWidth - m_rect.x - m_rect.width;
+    }
+
     // Only touch the widget when the position actually changed. Moving a child
     // has to queue a re-allocation of the pizza below, which repaints the
     // window it belongs to, and wxCaret comes through here on every blink: a
@@ -322,12 +337,12 @@ void wxOverlayImpl::PositionOverlay(GtkWidget* target)
     {
         // put() adds the overlay as the last child, and GtkFixed draws its
         // children in order, so this is also what puts it on top.
-        pizza->put(m_overlay, m_rect.x, m_rect.y, m_rect.width, m_rect.height);
-        m_placedRect = m_rect;
+        pizza->put(m_overlay, rect.x, rect.y, rect.width, rect.height);
+        m_placedRect = rect;
     }
-    else if (m_placedRect != m_rect)
+    else if (m_placedRect != rect)
     {
-        pizza->move(m_overlay, m_rect.x, m_rect.y, m_rect.width, m_rect.height);
+        pizza->move(m_overlay, rect.x, rect.y, rect.width, rect.height);
 
         // wxPizza::move() deliberately does not queue one itself: for a
         // wxWindow child wxWindowGTK::DoMoveWindow() does that. The overlay is
@@ -337,7 +352,7 @@ void wxOverlayImpl::PositionOverlay(GtkWidget* target)
         // it had first been put.
         gtk_widget_queue_allocate(GTK_WIDGET(pizza));
 
-        m_placedRect = m_rect;
+        m_placedRect = rect;
     }
 
     if (!gtk_widget_get_visible(m_overlay))

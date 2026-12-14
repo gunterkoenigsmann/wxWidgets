@@ -43,6 +43,10 @@ protected:
     // Set m_size from the given (valid) widget: there is no GdkWindow left to
     // ask, and a GdkSurface is the whole toplevel rather than the widget.
     void InitSize(GtkWidget* widget);
+
+    // Give wxWindowDC and wxClientDC an image surface of m_size to draw on,
+    // as there is nothing else for them to draw on outside a paint handler.
+    void SetSurfaceGraphicsContext();
 #else
     // Set m_size from the given (valid) GdkWindow.
     void InitSize(GdkWindow* window);
