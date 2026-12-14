@@ -266,7 +266,9 @@ TEST_CASE("wxRendererNative::EveryControlDraws", "[renderer]")
 // a picture of a native control, and has to look the way the native toolkit
 // draws that control for right-to-left text: a check mark is never mirrored,
 // while an expander arrow pointing at the collapsed item's text is.
-#ifdef __WXGTK__
+//
+// Only for GTK+ 3 and later: the GTK+ 2 wxMemoryDC does not mirror at all.
+#ifdef __WXGTK3__
 
 namespace
 {
@@ -357,4 +359,4 @@ TEST_CASE("wxRendererNative::RTL", "[renderer][rtl]")
     }
 }
 
-#endif // __WXGTK__
+#endif // __WXGTK3__
