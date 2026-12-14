@@ -32,6 +32,9 @@
 #include "wx/stockitem.h"
 
 #include "wx/gtk/private.h"
+#ifdef __WXGTK4__
+    #include "wx/gtk/private/event.h"
+#endif
 #ifndef __WXGTK4__
     // wxGtkImage derives from GtkImage, which is an opaque type under GTK4;
     // it is only used for the bitmap of a GtkImageMenuItem here anyway, and
@@ -439,6 +442,12 @@ void wxMenuBar::GTKRebuildModel()
     }
 
     GTKConnectMenuPopovers();
+
+    // The bar has just recreated its items and their popovers, which start
+    // out in the default direction rather than in the bar's own.
+    const GtkTextDirection dir = gtk_widget_get_direction(m_menubar);
+    if ( dir != GTK_TEXT_DIR_NONE )
+        wxGtkSetDirectionRecursive(m_menubar, dir);
 }
 
 void wxMenuBar::GTKConnectMenuPopovers()
@@ -661,14 +670,12 @@ void wxMenuBar::SetLayoutDirection(wxLayoutDirection dir)
         return;
 
 #ifdef __WXGTK4__
-    GTKSetLayout(m_menubar, dir);
-
-    // also set the layout of all menus we already have (new ones will inherit
-    // the current layout)
-    for (auto* menu: m_menus)
-    {
-        menu->SetLayoutDirection(dir);
-    }
+    // The bar's items and the popovers showing its menus are its descendants,
+    // so this covers the menus too; GTKRebuildModel() does it again for the
+    // ones it creates later.
+    wxGtkSetDirectionRecursive(m_menubar,
+                               dir == wxLayout_RightToLeft ? GTK_TEXT_DIR_RTL
+                                                           : GTK_TEXT_DIR_LTR);
 #else
     SetLayoutDirAll(m_menubar, GINT_TO_POINTER(dir));
 #endif
@@ -1835,8 +1842,33 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
         y = pt.y;
     }
 
+    // The popover points at a rectangle in the parent widget's own
+    // coordinates, which start outside the border and are never mirrored,
+    // while x and y are logical client coordinates. This is the inverse of
+    // what wxGTKImpl::InitMouseEvent() does to a widget-relative position.
+    const GtkBorder border = wxGTKImpl::wxGTKGetClientBorder(win);
+    const wxPoint origin = win->GetClientAreaOrigin();
+    if ( win->GetLayoutDirection() == wxLayout_RightToLeft )
+    {
+        // Mirrored around the client area, as wxDC is: logical 0 is the
+        // client area's right edge.
+        const int clientWidth =
+            gtk_widget_get_width(parent) - border.left - border.right;
+        x = clientWidth - x;
+    }
+    x += origin.x + border.left;
+    y += origin.y + border.top;
+
     const GdkRectangle rect = { x, y, 1, 1 };
     gtk_popover_set_pointing_to(GTK_POPOVER(m_popover), &rect);
+
+    // The menu is laid out like the window it pops up over, as with GTK+ 3.
+    // This also makes GTK_ALIGN_START above mean the end of the point, so
+    // that the menu opens leftwards from it in right-to-left layout.
+    wxGtkSetDirectionRecursive(m_popover,
+                               win->GetLayoutDirection() == wxLayout_RightToLeft
+                                 ? GTK_TEXT_DIR_RTL
+                                 : GTK_TEXT_DIR_LTR);
 
     PopupData data;
     data.menu = this;
@@ -1885,7 +1917,23 @@ void wxMenu::SetLayoutDirection(wxLayoutDirection dir)
 
 wxLayoutDirection wxMenu::GetLayoutDirection() const
 {
-    return wxLayout_Default;
+    // As the direction is inherited rather than stored (see above), report
+    // that of whatever this menu is shown in: its popover while it is popped
+    // up, else the menu bar or window the top level menu belongs to.
+    if ( m_popover )
+        return wxWindow::GTKGetLayout(m_popover);
+
+    const wxMenu* top = this;
+    while ( top->GetParent() )
+        top = top->GetParent();
+
+    if ( const wxMenuBar* const menubar = top->GetMenuBar() )
+        return menubar->GetLayoutDirection();
+
+    if ( const wxWindow* const win = top->GetInvokingWindow() )
+        return win->GetLayoutDirection();
+
+    return wxTheApp ? wxTheApp->GetLayoutDirection() : wxLayout_Default;
 }
 
 #else // !__WXGTK4__
@@ -1987,7 +2035,9 @@ void wxMenu::SetLayoutDirection(wxLayoutDirection dir)
 
 wxLayoutDirection wxMenu::GetLayoutDirection() const
 {
-    return wxWindow::GTKGetLayout(m_owner);
+    // Not m_owner, the menu bar item showing this menu, which only a top level
+    // menu has.
+    return wxWindow::GTKGetLayout(m_menu);
 }
 
 #endif // __WXGTK4__/!__WXGTK4__

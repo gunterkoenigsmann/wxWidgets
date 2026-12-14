@@ -356,6 +356,31 @@ TEST_CASE_METHOD(MenuTestCase, "Menu::EnableTop", "[menu]")
     CHECK( bar->IsEnabledTop(0) );
 }
 
+#ifdef __WXGTK__
+// The menus of a menu bar, submenus included, are laid out in its direction.
+TEST_CASE_METHOD(MenuTestCase, "Menu::LayoutDirection", "[menu][rtl]")
+{
+    wxMenuBar* const bar = m_frame->GetMenuBar();
+    wxMenu* const menu = bar->GetMenu(0);
+
+    wxMenuItem* const subItem = bar->FindItem(m_submenuItemId);
+    REQUIRE( subItem );
+    wxMenu* const submenu = subItem->GetMenu();
+    REQUIRE( submenu != menu );
+
+    for ( wxLayoutDirection dir : { wxLayout_RightToLeft,
+                                    wxLayout_LeftToRight } )
+    {
+        INFO("direction " << dir);
+
+        bar->SetLayoutDirection(dir);
+        CHECK( bar->GetLayoutDirection() == dir );
+        CHECK( menu->GetLayoutDirection() == dir );
+        CHECK( submenu->GetLayoutDirection() == dir );
+    }
+}
+#endif // __WXGTK__
+
 TEST_CASE_METHOD(MenuTestCase, "Menu::Count", "[menu]")
 {
     wxMenuBar* bar = m_frame->GetMenuBar();

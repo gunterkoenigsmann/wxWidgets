@@ -141,6 +141,27 @@ inline void* wxGtkScrollbarValueNotifier(wxGtkScrollbar* sb)
 #endif
 }
 
+#ifdef __WXGTK4__
+// Set the text direction of a widget and of everything inside it. A GTK
+// widget does not inherit its parent's direction: one left at
+// GTK_TEXT_DIR_NONE uses the global default instead. That is fine for the
+// widgets wx creates, whose direction it sets itself, but not for the
+// internal children of composite widgets such as a popover menu, which
+// otherwise stay left-to-right in a right-to-left window.
+inline void wxGtkSetDirectionRecursive(GtkWidget* widget, GtkTextDirection dir)
+{
+    if ( gtk_widget_get_direction(widget) != dir )
+        gtk_widget_set_direction(widget, dir);
+
+    for ( GtkWidget* child = gtk_widget_get_first_child(widget);
+          child;
+          child = gtk_widget_get_next_sibling(child) )
+    {
+        wxGtkSetDirectionRecursive(child, dir);
+    }
+}
+#endif // __WXGTK4__
+
 inline void wxGtkScrollbarSetInverted(wxGtkScrollbar* sb, bool inverted)
 {
 #ifdef __WXGTK4__
