@@ -22,6 +22,7 @@
 
 #include "wx/gtk/private/wrapgtk.h"
 #include "wx/gtk/private/win_gtk.h"
+#include "wx/gtk/private/event.h"
 
 // ----------------------------------------------------------------------------
 // how the two accessibility models differ, and what follows from it
@@ -530,8 +531,13 @@ public:
         if ( !win )
             return false;
 
-        // wx reports screen coordinates, GTK wants them relative to the parent.
-        rect.SetPosition(win->ScreenToClient(rect.GetTopLeft()));
+        // wx reports screen coordinates, GTK wants them relative to the
+        // parent, i.e. the widget, whose client area starts inside its
+        // border.
+        const GtkBorder border = wxGTKImpl::wxGTKGetClientBorder(win);
+        rect.SetPosition(win->ScreenToClient(rect.GetTopLeft()) +
+                         win->GetClientAreaOrigin() +
+                         wxPoint(border.left, border.top));
 
         return true;
     }

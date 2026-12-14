@@ -2314,6 +2314,72 @@ TEST_CASE("Window::AccessibleReentrantWalk", "[window][accessibility]")
     CHECK( stats.maxWalkDepth <= 2 );
 }
 
+TEST_CASE("Window::AccessibleChildBoundsInsideBorder",
+          "[window][accessibility]")
+{
+    // A wxAccessible with one child, which it places at a fixed point of the
+    // window's client area.
+    class OneChild : public wxAccessible
+    {
+    public:
+        explicit OneChild(wxWindow* win) : wxAccessible(win) { }
+
+        wxAccStatus GetChildCount(int* childCount) override
+        {
+            *childCount = 1;
+            return wxACC_OK;
+        }
+
+        wxAccStatus GetRole(int childId, wxAccRole* role) override
+        {
+            *role = childId == wxACC_SELF ? wxROLE_SYSTEM_LIST
+                                          : wxROLE_SYSTEM_LISTITEM;
+            return wxACC_OK;
+        }
+
+        wxAccStatus GetLocation(wxRect& rect, int childId) override
+        {
+            if ( childId == wxACC_SELF )
+                return wxACC_NOT_IMPLEMENTED;
+
+            rect = wxRect(GetWindow()->ClientToScreen(wxPoint(10, 5)),
+                          wxSize(50, 20));
+            return wxACC_OK;
+        }
+    };
+
+    auto win = make_unique<wxWindow>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                     wxDefaultPosition, wxSize(200, 100),
+                                     wxBORDER_SIMPLE);
+    auto* const acc = new OneChild(win.get());
+    win->SetAccessible(acc);
+    acc->Update();
+
+    GtkBorder border;
+    WX_PIZZA(win->GetConnectWidget())->get_border(border);
+
+    // The control: the case is only about something if there is a border.
+    REQUIRE( border.left > 0 );
+
+    GtkAccessible* child = nullptr;
+    WaitFor("accessible child", [&]() {
+        g_clear_object(&child);
+        child = gtk_accessible_get_first_accessible_child(
+                    GTK_ACCESSIBLE(win->GetConnectWidget()));
+        return child != nullptr;
+    });
+    REQUIRE( child );
+
+    // GTK wants the bounds relative to the widget, whose client area starts
+    // inside the border.
+    int x = -1, y = -1, w = -1, h = -1;
+    CHECK( gtk_accessible_get_bounds(child, &x, &y, &w, &h) );
+    CHECK( wxRect(x, y, w, h) ==
+            wxRect(10 + border.left, 5 + border.top, 50, 20) );
+
+    g_object_unref(child);
+}
+
 TEST_CASE("Window::AccessibleDestroyEvent", "[window][accessibility]")
 {
     // A window being destroyed is reported to the accessibility layer, and
