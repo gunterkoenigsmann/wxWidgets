@@ -64,8 +64,8 @@ struct AccessibleRow
 
 using AccessibleRows = std::vector<AccessibleRow>;
 
-// The functions below are currently implemented for wxOSX and wxGTK3 only and
-// do nothing elsewhere.
+// The functions below are currently implemented for wxOSX and wxGTK 3 and 4
+// only and do nothing elsewhere.
 //
 // SetAccessibleElements() lets the accessibility clients see the given
 // elements as the children of this window, using the "static text" role.
@@ -87,7 +87,7 @@ using AccessibleRows = std::vector<AccessibleRow>;
 // it changes: they follow the focus, but have no way of knowing where it is
 // inside a custom drawn control on their own. The row must be one of those
 // passed to the last SetAccessibleTable() call or -1 if there is none.
-#if defined(__WXOSX_COCOA__) || (defined(__WXGTK3__) && !defined(__WXGTK4__))
+#if defined(__WXOSX_COCOA__) || defined(__WXGTK3__)
 
 WXDLLIMPEXP_CORE void
 SetAccessibleElements(wxWindow* win, const AccessibleElements& elements);
