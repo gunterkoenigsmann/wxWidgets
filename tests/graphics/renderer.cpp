@@ -22,6 +22,8 @@
 #include "wx/panel.h"
 #include "wx/uiaction.h"
 
+#include <cstdlib>
+
 #include "testableframe.h"
 #include "testpaint.h"
 
@@ -259,3 +261,100 @@ TEST_CASE("wxRendererNative::EveryControlDraws", "[renderer]")
         CHECK_WINDOW_PAINTS( panels[i].get() );
     }
 }
+
+// In right-to-left layout a wxDC is mirrored, but what the renderer draws is
+// a picture of a native control, and has to look the way the native toolkit
+// draws that control for right-to-left text: a check mark is never mirrored,
+// while an expander arrow pointing at the collapsed item's text is.
+#ifdef __WXGTK__
+
+namespace
+{
+
+// The sum of absolute differences of all channels of two images of the same
+// size, after mirroring the second one horizontally if asked to.
+long ImageDistance(const wxImage& a, const wxImage& b, bool mirrorB)
+{
+    const wxImage other = mirrorB ? b.Mirror(true) : b;
+
+    long dist = 0;
+    for ( int y = 0; y < a.GetHeight(); ++y )
+    {
+        for ( int x = 0; x < a.GetWidth(); ++x )
+        {
+            dist += std::abs(a.GetRed(x, y)   - other.GetRed(x, y)) +
+                    std::abs(a.GetGreen(x, y) - other.GetGreen(x, y)) +
+                    std::abs(a.GetBlue(x, y)  - other.GetBlue(x, y));
+        }
+    }
+
+    return dist;
+}
+
+wxImage DrawInLayout(wxLayoutDirection dir,
+                     void (*draw)(wxWindow*, wxDC&, const wxRect&))
+{
+    wxWindow* const win = wxTheApp->GetTopWindow();
+
+    // Even sizes, so that whatever is centred in the bitmap is centred
+    // exactly and its mirror image covers the same pixels.
+    wxBitmap bmp(wxSize(40, 40), 32);
+    {
+        wxMemoryDC dc(bmp);
+        dc.SetBackground(wxBrush(BackgroundColour));
+        dc.Clear();
+        dc.SetLayoutDirection(dir);
+        draw(win, dc, wxRect(0, 0, 40, 40));
+    }
+
+    return bmp.ConvertToImage();
+}
+
+// Checks whether the right-to-left picture is the left-to-right one as it is
+// or mirrored, by which of the two it is closer to. Two distances rather than
+// one threshold: a threshold would have to tell "drawn as expected" from
+// "drawn the other way round" and from "drawn at all" all at once.
+void CheckRTLPicture(void (*draw)(wxWindow*, wxDC&, const wxRect&),
+                     bool expectMirrored)
+{
+    const wxImage ltr = DrawInLayout(wxLayout_LeftToRight, draw);
+    const wxImage rtl = DrawInLayout(wxLayout_RightToLeft, draw);
+
+    // The control: if the picture is the same as its own mirror image, this
+    // test cannot tell anything apart.
+    const long asymmetry = ImageDistance(ltr, ltr, true);
+    INFO("asymmetry of the left-to-right picture: " << asymmetry);
+    REQUIRE( asymmetry > 0 );
+
+    const long toSame = ImageDistance(rtl, ltr, false);
+    const long toMirror = ImageDistance(rtl, ltr, true);
+    INFO("distance to the same picture: " << toSame
+         << ", to its mirror image: " << toMirror);
+
+    if ( expectMirrored )
+        CHECK( toMirror < toSame );
+    else
+        CHECK( toSame < toMirror );
+}
+
+} // anonymous namespace
+
+TEST_CASE("wxRendererNative::RTL", "[renderer][rtl]")
+{
+    SECTION("Check mark is not mirrored")
+    {
+        CheckRTLPicture([](wxWindow* w, wxDC& dc, const wxRect& rc)
+            { wxRendererNative::Get().DrawCheckBox(w, dc, rc,
+                                                   wxCONTROL_CHECKED); },
+            false);
+    }
+
+    SECTION("Collapsed expander points the other way")
+    {
+        CheckRTLPicture([](wxWindow* w, wxDC& dc, const wxRect& rc)
+            { wxRendererNative::Get().DrawTreeItemButton(w, dc, rc, 0); },
+            true);
+    }
+}
+
+#endif // __WXGTK__

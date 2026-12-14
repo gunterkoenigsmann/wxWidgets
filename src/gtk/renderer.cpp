@@ -529,6 +529,20 @@ wxGTKDrawThemedWidget(wxWindow* win,
 
     GtkWidget* const host = gtk_widget_get_parent(widget);
 
+    // A wxDC with right-to-left layout is mirrored (see
+    // wxWindowGTK::GTKSendPaintEvents()), and GTK's picture must not be
+    // mirrored along with it: a check mark or an expander arrow would come
+    // out the wrong way round. So draw the picture GTK makes for a
+    // right-to-left widget, which has those already turned the right way,
+    // and undo the mirroring for it below. Asking the context rather than the
+    // window also covers a DC whose layout differs from its window's.
+    cairo_matrix_t matrix;
+    cairo_get_matrix(cr, &matrix);
+    const bool mirrored = matrix.xx < 0;
+
+    wxGtkSetDirectionRecursive(scratch.GetRoot(),
+                               mirrored ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
+
     if ( state )
         gtk_widget_set_state_flags(widget, state, TRUE);
 
@@ -551,6 +565,11 @@ wxGTKDrawThemedWidget(wxWindow* win,
     {
         cairo_save(cr);
         cairo_translate(cr, rect.x, rect.y);
+        if ( mirrored )
+        {
+            cairo_translate(cr, rect.width, 0);
+            cairo_scale(cr, -1, 1);
+        }
         gsk_render_node_draw(node, cr);
         cairo_restore(cr);
 
