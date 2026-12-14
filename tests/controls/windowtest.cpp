@@ -2284,7 +2284,14 @@ TEST_CASE("Window::AccessibleReentrantWalk", "[window][accessibility]")
     // child, or the checks below would pass for a tree nobody looked at.
     REQUIRE( stats.maxWalkDepth >= 1 );
 
-    const wxVector<wxString> types = acc->Walk();
+    // With a real AT-SPI context, wx builds the children from the event loop
+    // rather than inside the walk asking for them, see RequestChildren() in
+    // src/gtk/accessgtk.cpp, so let it run.
+    wxVector<wxString> types;
+    WaitFor("accessible children", [&]() {
+        types = acc->Walk();
+        return types.size() == size_t(ReentrantAccessible::CHILD_COUNT);
+    });
     REQUIRE( types.size() == size_t(ReentrantAccessible::CHILD_COUNT) );
     for ( const wxString& type : types )
         CHECK( type == "wxGtkAccChild" );
