@@ -170,6 +170,50 @@ Enabling it also made three wxGTK dataview renderers abstract, because
 `wxUSE_ACCESSIBILITY` that only the generic renderers implemented. The native
 GTK text, bitmap and toggle renderers now implement it too.
 
+## The library's own elements: wx/private/access.h
+
+Upstream added a second, smaller accessibility mechanism in October 2026,
+independent of `wxUSE_ACCESSIBILITY`: `wxPrivate::SetAccessibleElements()`,
+`SetAccessibleTable()` and `SetAccessibleCurrentRow()` in
+`include/wx/private/access.h`. The generic wxStatusBar uses the first for its
+fields and the generic wxListCtrl the other two for its rows, so that a screen
+reader can read text that is drawn rather than shown in a window. Upstream
+implements them for wxGTK 3 (with ATK) and wxOSX.
+
+Under GTK4 they are implemented in `src/gtk/win_gtk.cpp`, next to wxPizza's
+`GtkAccessible` implementation, which they share with `wxAccessible`:
+
+* Each element is a `wxPizzaA11yElement`, a `GObject` implementing
+  `GtkAccessible`; a row with more than one cell has the cells as its own
+  children. They are kept in arrays on the window's widget and updated in
+  place, so a screen reader positioned on one stays there.
+* They are never given to `gtk_accessible_set_accessible_parent()`. Until
+  that is called, GTK answers the parent and the next sibling from the
+  interface vfuncs, which answer from the arrays. So the tree GTK walks is
+  always the one the arrays describe, nothing needs building in advance, and
+  none of the re-entrancy described above can happen: setting a parent is
+  what realizes a context, and nothing here sets one.
+* The elements come before the window's real children, where GTK+ 3 puts
+  them after: the last element's next sibling is the first real child, and
+  nothing can follow the last real child, whose sibling GTK takes from the
+  widget tree. A window with a `wxAccessible` describing children shows
+  those instead.
+* A row's position in the whole control and the row count go into the
+  `POS_IN_SET` and `SET_SIZE` relations, the ARIA names for what GTK+ 3
+  passes as the `posinset` and `setsize` attributes; selection into the
+  `SELECTED` state.
+* The current row becomes the widget's `ACTIVE_DESCENDANT`, and, with GTK
+  4.18 or later, its `FOCUSED` platform state is announced as well.
+* The window is described as a list, as under GTK+ 3, but by
+  `ROLE_DESCRIPTION` rather than by role, for the same reason as
+  `wxAccessible`'s own role: GTK refuses to change a widget's role once it has
+  an AT context, and there is no public way to ask whether it has one yet.
+
+`Window::AccessibleElements`, `Window::AccessibleTable`,
+`Window::AccessibleElementsInsideBorder`, `wxStatusBar::AccessibleFields` and
+`wxListCtrl::AccessibleRows` in `tests/controls/windowtest.cpp` check what GTK
+is told.
+
 ## The mapping
 
 `wxAccRole` and `GtkAccessibleRole` both descend from MSAA by way of ARIA, so
