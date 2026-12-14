@@ -448,20 +448,25 @@ void wxGTKCairoDCImpl::AdjustForRTL(cairo_t* cr)
 // wxDragImage draw and is a supported way to draw on a window under GTK4. With
 // a 1x1 clip it captured an empty group every time, so the caret was never
 // visible.
-static void wxGTKSetSurfaceGraphicsContext(wxGTKCairoDCImpl* impl,
-                                           const wxSize& size,
-                                           double scale)
+//
+// Like their GTK+ 3 counterparts, they are mirrored in right-to-left layout,
+// as wxPaintDC is, because wxOverlay shows what was drawn on the surface just
+// as it is.
+void wxGTKCairoDCImpl::SetSurfaceGraphicsContext()
 {
     cairo_surface_t* const surface =
         cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
-                                   wxMax(size.x, 1), wxMax(size.y, 1));
+                                   wxMax(m_size.x, 1), wxMax(m_size.y, 1));
     cairo_t* const cr = cairo_create(surface);
     cairo_surface_destroy(surface);
 
+    SetLayoutDirection(wxLayout_Default);
+    AdjustForRTL(cr);
+
     // wxCairoContext takes a reference of its own, so ours goes back below.
     wxGraphicsContext* const gc = wxGraphicsContext::CreateFromNative(cr);
-    gc->SetContentScaleFactor(scale);
-    impl->SetGraphicsContext(gc);
+    gc->SetContentScaleFactor(m_contentScaleFactor);
+    SetGraphicsContext(gc);
 
     cairo_destroy(cr);
 }
@@ -479,7 +484,7 @@ wxWindowDCImpl::wxWindowDCImpl(wxWindowDC* owner, wxWindow* window)
         InitSize(widget);
     }
 
-    wxGTKSetSurfaceGraphicsContext(this, m_size, m_contentScaleFactor);
+    SetSurfaceGraphicsContext();
 }
 //-----------------------------------------------------------------------------
 
@@ -496,7 +501,7 @@ wxClientDCImpl::wxClientDCImpl(wxClientDC* owner, wxWindow* window)
         m_ok = true;
     }
 
-    wxGTKSetSurfaceGraphicsContext(this, m_size, m_contentScaleFactor);
+    SetSurfaceGraphicsContext();
 }
 
 /* static */
