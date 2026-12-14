@@ -565,8 +565,10 @@ static void wxgtk_webview_webkit_ready_to_show (WebKitWebView *web_view,
     delete params;
 }
 
+// Under GTK3 the signal comes from the WebKitWebContext, under GTK4 from the
+// WebKitNetworkSession, which is where WebKitGTK 6.0 moved it to.
 static void
-wxgtk_webview_webkit_download_started(WebKitWebContext*, WebKitDownload* download,
+wxgtk_webview_webkit_download_started(GObject*, WebKitDownload* download,
                                      wxWebViewWebKit* webKitCtrl)
 {
     // two wxWebView instances can share the same WebKit context:
@@ -1268,8 +1270,14 @@ bool wxWebViewWebKit::Create(wxWindow *parent,
     g_signal_connect(m_web_view, "decide-policy",
                      G_CALLBACK(wxgtk_webview_webkit_decide_policy),
                      this);
+#ifdef __WXGTK4__
+    g_signal_connect(webkit_web_view_get_network_session(m_web_view),
+                     "download-started",
+                     G_CALLBACK(wxgtk_webview_webkit_download_started), this);
+#else
     g_signal_connect(webkit_web_view_get_context(m_web_view), "download-started",
                      G_CALLBACK(wxgtk_webview_webkit_download_started), this);
+#endif
 
     g_signal_connect(m_web_view, "load-failed",
                      G_CALLBACK(wxgtk_webview_webkit_load_failed), this);
@@ -1331,6 +1339,11 @@ wxWebViewWebKit::~wxWebViewWebKit()
     {
         GTKDisconnect(m_web_view);
         GTKDisconnect(webkit_web_view_get_context(m_web_view));
+#ifdef __WXGTK4__
+        // The network session may be shared with other views and outlive
+        // this one, just as the context.
+        GTKDisconnect(webkit_web_view_get_network_session(m_web_view));
+#endif
 
         // The user content manager may outlive this object, so ensure that
         // our script message handlers are not called after its destruction.

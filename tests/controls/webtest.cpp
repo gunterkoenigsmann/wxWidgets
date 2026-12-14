@@ -127,6 +127,34 @@ TEST_CASE_METHOD(WebViewTestCase, "WebView", "[wxWebView]")
         CHECK(m_browser->GetCurrentTitle() == m_blankTitle);
     }
 
+#if wxUSE_WEBVIEW_WEBKIT2
+    SECTION("DownloadRequested")
+    {
+        // Downloads are refused unless the application allows them, and it
+        // can only do that if it is asked.
+        wxString requested;
+        m_browser->Bind(wxEVT_WEBVIEW_DOWNLOAD_REQUESTED,
+                        [&requested](wxWebViewEvent& event)
+                        {
+                            requested = event.GetURL();
+                        });
+
+        m_browser->SetPage("<html><body><a id='d' download='hello.txt' "
+                           "href='data:text/plain,hello'>get</a>"
+                           "</body></html>", "");
+        ENSURE_LOADED;
+
+        // The control: the script that clicks the link did run.
+        RunAsyncScript("document.getElementById('d').click(); 'clicked'");
+        REQUIRE( m_asyncScriptString == "clicked" );
+
+        CHECK( WaitFor("download request",
+                       [&requested]() { return !requested.empty(); },
+                       5000) );
+        CHECK( requested.StartsWith("data:text/plain") );
+    }
+#endif // wxUSE_WEBVIEW_WEBKIT2
+
     SECTION("URL")
     {
         CHECK(m_browser->GetCurrentURL() == "about:blank");
