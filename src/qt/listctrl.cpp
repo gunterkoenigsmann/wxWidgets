@@ -712,7 +712,12 @@ public:
 
         endInsertColumns();
 
-        m_listCtrl->SetColumnWidth(newColumnIndex, info.m_width);
+        // Don't use the width if it wasn't specified, this would result in
+        // creating an invisible 0-width column.
+        m_listCtrl->SetColumnWidth(newColumnIndex,
+                                   info.m_mask & wxLIST_MASK_WIDTH
+                                    ? info.m_width
+                                    : wxLIST_DEFAULT_COL_WIDTH);
 
         return true;
     }
@@ -1452,11 +1457,8 @@ bool wxListCtrl::SetColumnWidth(int col, int width)
     {
         if ( width == wxLIST_AUTOSIZE_USEHEADER )
         {
-            const QHeaderView::ResizeMode oldResizeMode = header->sectionResizeMode(col);
-
-            header->setSectionResizeMode(col, QHeaderView::ResizeToContents);
-            header->resizeSection(col, header->defaultSectionSize()); // passing any value > 0 is ok
-            header->setSectionResizeMode(col, oldResizeMode);
+            // This uses the maximum of the header and contents widths.
+            GetQListTreeWidget()->resizeColumnToContents(col);
         }
         else // wxLIST_AUTOSIZE
         {

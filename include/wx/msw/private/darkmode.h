@@ -99,6 +99,25 @@ void DrawCheckBox(HDC hdc, const RECT& rect, int flags);
 // Draw a radio button.
 void DrawRadioButton(HDC hdc, const RECT& rect, int flags);
 
+// Draw a spin button.
+void DrawSpinButton(HWND hwnd, WXWNDPROC wndProc);
+
+#if wxUSE_CALENDARCTRL
+// Set calendar colours with MCM_SETCOLOR.
+void CalendarSetColour(HWND hwnd);
+
+// Update mouse position due to WM_MOUSEMOVE or WM_MOUSELEAVE message.
+void CalendarMouseEvent(HWND hwnd, WXUINT msg, LPARAM lParam,
+                        wxDateTime& mousePos);
+
+// Draw a calendar control.
+void CalendarPaint(HWND hwnd, WXWNDPROC wndProc,
+                   wxDateTime mousePos, unsigned dayState);
+#endif // wxUSE_CALENDARCTRL
+
+// Draw a collapse button with the Windows 10 dark mode look and feel.
+void DrawCollapseButton(HWND hwnd, HDC hdc, const RECT& rect, int flags);
+
 } // namespace wxMSWDarkMode
 
 namespace wxMSWImpl

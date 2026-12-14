@@ -401,6 +401,18 @@ public:
         *formats++ = wxDataFormat(wxDF_UNICODETEXT);
         *formats = wxDataFormat(wxDF_TEXT);
     }
+#else // __WXMSW__
+    // Accept wxDF_TEXT from other applications, but don't advertise it for
+    // output as Windows already synthesizes it from wxDF_UNICODETEXT.
+    virtual size_t GetFormatCount(Direction dir = Get) const override { return dir == Set ? 2 : 1; }
+    virtual void GetAllFormats(wxDataFormat *formats,
+                               wxDataObjectBase::Direction dir = Get) const override
+    {
+        *formats++ = wxDataFormat(wxDF_UNICODETEXT);
+        if ( dir == Set )
+            *formats = wxDataFormat(wxDF_TEXT);
+    }
+#endif // wxNEEDS_UTF{8,16}_FOR_TEXT_DATAOBJ/__WXMSW__
 
     virtual size_t GetDataSize() const override { return GetDataSize(GetPreferredFormat()); }
     virtual bool GetDataHere(void *buf) const override { return GetDataHere(GetPreferredFormat(), buf); }
@@ -409,24 +421,6 @@ public:
     size_t GetDataSize(const wxDataFormat& format) const override;
     bool GetDataHere(const wxDataFormat& format, void *pBuf) const override;
     bool SetData(const wxDataFormat& format, size_t nLen, const void* pBuf) override;
-#else // !wxNEEDS_UTF{8,16}_FOR_TEXT_DATAOBJ
-    virtual size_t GetDataSize() const override;
-    virtual bool GetDataHere(void *buf) const override;
-    virtual bool SetData(size_t len, const void *buf) override;
-    // Must provide overloads to avoid hiding them (and warnings about it)
-    virtual size_t GetDataSize(const wxDataFormat&) const override
-    {
-        return GetDataSize();
-    }
-    virtual bool GetDataHere(const wxDataFormat&, void *buf) const override
-    {
-        return GetDataHere(buf);
-    }
-    virtual bool SetData(const wxDataFormat&, size_t len, const void *buf) override
-    {
-        return SetData(len, buf);
-    }
-#endif // different wxTextDataObject implementations
 
     wxDEPRECATED_MSG("Don't call nor override this function")
     size_t GetTextLength() const { return m_text.Len() + 1; }

@@ -10,7 +10,8 @@ been broken since the last stable release.
 Instructions:
 
 1. Get [the tools](https://sourceware.org/libabigail/). Under Debian and
-   derived systems `apt install abigail-tools` can be used.
+   derived systems `apt install abigail-tools` can be used, under openSUSE
+   `zypper install libabigail-tools`.
 1. Build the old (vX.Y.Z-1) library with `-g` option, i.e. configure it
    with `--enable-debug`. For convenience, let's assume it's built in "$old"
    subdirectory.
@@ -77,6 +78,14 @@ Here is the list of the files, for reference:
 * Update the release announcement post in `docs/publicity/announce.txt`.
 * Update `docs/msw/binaries.md`: at least the version, but possibly also
   the list of supported compilers.
+* For the release candidates only: define `wxRELEASE_SUFFIX` as e.g. `" RC1"`
+  in `include/wx/version.h` and append the same suffix to `wxVERSION_STRING`
+  there. Don't forget to revert both changes after the release.
+
+Extra steps when major or minor version changes:
+
+* Update `DOCSET_BUNDLE_ID` in `docs/doxygen/Doxyfile`.
+* Update `docs/index.md` in the website repository.
 
 Commit the changes and tag the release using your GPG key:
 
