@@ -889,7 +889,12 @@ static int FindMenuItemRecursive( const wxMenu *menu, const wxString &menuString
     for (auto* item: menu->GetMenuItems())
     {
         if (item->IsSubMenu())
-            return FindMenuItemRecursive(item->GetSubMenu(), menuString, itemString);
+        {
+            const int res = FindMenuItemRecursive(item->GetSubMenu(),
+                                                  menuString, itemString);
+            if (res != wxNOT_FOUND)
+                return res;
+        }
     }
 
     return wxNOT_FOUND;

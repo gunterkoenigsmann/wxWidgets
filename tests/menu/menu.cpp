@@ -247,6 +247,23 @@ TEST_CASE_METHOD(MenuTestCase, "Menu::FindInMenubar", "[menu]")
     CHECK( menu );
 }
 
+TEST_CASE_METHOD(MenuTestCase, "Menu::FindInSecondSubMenu", "[menu]")
+{
+    wxMenu* const menu = new wxMenu;
+    wxMenu* const sub1 = new wxMenu("One");
+    wxMenu* const sub2 = new wxMenu("Two");
+    sub1->Append(MenuTestCase_First, "In one");
+    sub2->Append(MenuTestCase_First + 1, "In two");
+    menu->AppendSubMenu(sub1, "One");
+    menu->AppendSubMenu(sub2, "Two");
+
+    wxMenuBar* const bar = m_frame->GetMenuBar();
+    bar->Append(menu, "Outer");
+
+    CHECK( bar->FindMenuItem("One", "In one") == MenuTestCase_First );
+    CHECK( bar->FindMenuItem("Two", "In two") == MenuTestCase_First + 1 );
+}
+
 TEST_CASE_METHOD(MenuTestCase, "Menu::FindInMenu", "[menu]")
 {
     wxMenuBar* bar = m_frame->GetMenuBar();
