@@ -363,6 +363,51 @@ TEST_CASE("wxNotebook::DestroyedAfterVeto", "[notebook][gtk]")
     }
 }
 
+TEST_CASE("wxNotebook::HitTestTabs", "[notebook][gtk]")
+{
+    long style = 0;
+    SECTION("Top") { style = wxBK_TOP; }
+    SECTION("Bottom") { style = wxBK_BOTTOM; }
+    SECTION("Left") { style = wxBK_LEFT; }
+    SECTION("Right") { style = wxBK_RIGHT; }
+
+    auto nb = make_unique<wxNotebook>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                      wxDefaultPosition, wxSize(400, 300),
+                                      style);
+    for ( const char* text : { "First", "Second one", "Third" } )
+        nb->AddPage(new wxPanel(nb.get()), text);
+
+    GtkNotebook* const widget = GTK_NOTEBOOK(nb->GetHandle());
+
+    for ( int n = 0; n < int(nb->GetPageCount()); ++n )
+    {
+        GtkWidget* const label = gtk_notebook_get_tab_label(
+            widget, gtk_notebook_get_nth_page(widget, n));
+
+        // GTK knows where the tab really is.
+        graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+        REQUIRE( WaitFor("tab layout", [&]()
+            {
+                return gtk_widget_compute_bounds(label, GTK_WIDGET(widget),
+                                                 &bounds) &&
+                        bounds.size.width > 0;
+            }) );
+
+        const wxPoint pt(int(bounds.origin.x + bounds.size.width / 2),
+                         int(bounds.origin.y + bounds.size.height / 2));
+
+        INFO("Tab " << n << " at (" << pt.x << "," << pt.y << ")");
+
+        long flags = 0;
+        CHECK( nb->HitTest(pt, &flags) == n );
+        CHECK( (flags & wxBK_HITTEST_ONLABEL) != 0 );
+    }
+
+    long flags = 0;
+    CHECK( nb->HitTest(wxPoint(200, 150), &flags) == wxNOT_FOUND );
+    CHECK( (flags & wxBK_HITTEST_ONPAGE) != 0 );
+}
+
 #endif // __WXGTK4__
 
 #endif //wxUSE_NOTEBOOK
