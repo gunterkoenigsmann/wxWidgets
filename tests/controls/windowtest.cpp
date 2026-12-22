@@ -1210,6 +1210,56 @@ TEST_CASE_METHOD(WindowTestCase, "Window::WarpPointer", "[window][mouse]")
     CHECK( wxGetMousePosition() == m_window->ClientToScreen(wxPoint(50, 60)) );
 }
 
+TEST_CASE_METHOD(WindowTestCase, "Window::CaptureByAnotherWindow",
+                 "[window][mouse]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    m_window->SetSize(300, 200);
+    wxWindow* const pressed =
+        new wxWindow(m_window, wxID_ANY, wxPoint(10, 10), wxSize(50, 50));
+    wxWindow* const capturing =
+        new wxWindow(m_window, wxID_ANY, wxPoint(100, 10), wxSize(50, 50));
+
+    // As done by code starting to drag something in a window created for it.
+    pressed->Bind(wxEVT_LEFT_DOWN,
+                  [&](wxMouseEvent&) { capturing->CaptureMouse(); });
+    capturing->Bind(wxEVT_LEFT_UP,
+                    [&](wxMouseEvent&) { capturing->ReleaseMouse(); });
+
+    int motionPressed = 0;
+    pressed->Bind(wxEVT_MOTION, [&](wxMouseEvent&) { motionPressed++; });
+
+    int motionCapturing = 0;
+    wxPoint last;
+    capturing->Bind(wxEVT_MOTION, [&](wxMouseEvent& event)
+    {
+        motionCapturing++;
+        last = event.GetPosition();
+    });
+
+    YieldForAWhile();
+
+    wxUIActionSimulator sim;
+    sim.MouseMove(pressed->ClientToScreen(wxPoint(5, 5)));
+    YieldForAWhile();
+    sim.MouseDown();
+    REQUIRE( WaitFor("capture", [&]() { return capturing->HasCapture(); }) );
+
+    motionPressed = 0;
+    motionCapturing = 0;
+    sim.MouseMove(capturing->ClientToScreen(wxPoint(20, 25)));
+    CHECK( WaitFor("motion", [&]() { return motionCapturing > 0; }) );
+    YieldForAWhile();
+
+    CHECK( motionPressed == 0 );
+    CHECK( last == wxPoint(20, 25) );
+
+    sim.MouseUp();
+    CHECK( WaitFor("release", [&]() { return !capturing->HasCapture(); }) );
+}
+
 #endif // wxUSE_UIACTIONSIMULATOR
 
 #endif // __WXGTK4__

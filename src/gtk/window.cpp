@@ -4170,6 +4170,48 @@ void FollowPressRedirect(wxWindowGTK*& win, GtkWidget* widget, int button,
     y = out.y;
 }
 
+// All motion belongs to the window which has captured the mouse, but GTK
+// delivers it to the widget that was pressed, which can be another one, and to
+// all of its parents.
+//
+// Makes the capture window, if any, the target of the event and translates the
+// coordinates to match. Returns false if this event was already sent there.
+bool RedirectMotionToCapture(wxWindowGTK*& win, GdkEvent* gdk_event,
+                             double& x, double& y)
+{
+    // A reference is held for the same reason as for gs_lastButtonEvent.
+    static GdkEvent* s_lastEvent = nullptr;
+
+    if ( !g_captureWindow )
+        return true;
+
+    if ( gdk_event )
+    {
+        if ( gdk_event == s_lastEvent )
+            return false;
+
+        if ( s_lastEvent )
+            gdk_event_unref(s_lastEvent);
+        s_lastEvent = gdk_event_ref(gdk_event);
+    }
+
+    if ( win == g_captureWindow )
+        return true;
+
+    const graphene_point_t in = GRAPHENE_POINT_INIT(float(x), float(y));
+    graphene_point_t out;
+    if ( gtk_widget_compute_point(win->GetConnectWidget(),
+                                  g_captureWindow->GetConnectWidget(),
+                                  &in, &out) )
+    {
+        win = g_captureWindow;
+        x = out.x;
+        y = out.y;
+    }
+
+    return true;
+}
+
 } // anonymous namespace
 
 extern "C" {
@@ -4342,6 +4384,9 @@ wx_gtk_motion_callback(GtkEventControllerMotion* controller,
                         gtk_event_controller_get_widget(
                             GTK_EVENT_CONTROLLER(controller)),
                         0, x, y);
+
+    if ( !RedirectMotionToCapture(win, gdk_event, x, y) )
+        return;
 
     wxGTKImpl::WindowMotionCallback(win, gdk_event, x, y);
 }
