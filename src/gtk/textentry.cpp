@@ -324,6 +324,9 @@ wx_gtk_completion_key(GtkEventControllerKey* controller, guint keyval,
                       wxTextAutoCompleteData* data);
 static void
 wx_gtk_completion_changed(GtkEditable* editable, wxTextAutoCompleteData* data);
+static void
+wx_gtk_completion_state_changed(GtkWidget* widget, GtkStateFlags oldFlags,
+                                wxTextAutoCompleteData* data);
 
 #else // !__WXGTK4__
 
@@ -443,6 +446,10 @@ public:
         if ( GTK_IS_ENTRY(m_widgetEntry) )
         {
 #ifdef __WXGTK4__
+            // Its handler uses this object, which the entry may outlive.
+            gtk_widget_remove_controller(GTK_WIDGET(m_widgetEntry),
+                                         m_keyController);
+
             if ( m_popover )
             {
                 gtk_popover_popdown(GTK_POPOVER(m_popover));
@@ -539,7 +546,22 @@ public:
         // only when something matched; both are kept.
         const guint count = g_list_model_get_n_items(G_LIST_MODEL(m_selection));
 
-        GTKShowPopup(!text.empty() && count != 0);
+        // What was just accepted matches itself, but there is nothing left to
+        // complete until the text changes again. It doesn't count as changed
+        // when it is empty, as GTK replaces the text by first deleting it.
+        const bool accepted = !m_accepted.empty() && text == m_accepted;
+        if ( !accepted && !text.empty() )
+            m_accepted.clear();
+
+        // The popup helps with typing, so a control which is not being typed
+        // into doesn't show it, whatever its text is changed to.
+        GTKShowPopup(!text.empty() && count != 0 && !accepted &&
+                        GTKEntryHasFocus());
+    }
+
+    void GTKHidePopup()
+    {
+        GTKShowPopup(false);
     }
 #endif // __WXGTK4__
 
@@ -617,12 +639,22 @@ protected:
         gtk_widget_set_parent(m_popover, GTK_WIDGET(m_widgetEntry));
 
         GtkEventController* const keys = gtk_event_controller_key_new();
+        m_keyController = keys;
         // Before the entry's own handling, or Down would move the caret
         // instead of the highlight.
         gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
         g_signal_connect(keys, "key-pressed",
                          G_CALLBACK(wx_gtk_completion_key), this);
         gtk_widget_add_controller(GTK_WIDGET(m_widgetEntry), keys);
+
+        // The popover does not close by itself, not being autohiding. It is a
+        // child of the entry, so the focus moving into it, as happens when a
+        // completion is clicked, does not count as leaving.
+        //
+        // A GtkEventControllerFocus would not do here: one added to an entry
+        // which already has the focus never notices it being lost.
+        g_signal_connect(m_widgetEntry, "state-flags-changed",
+                         G_CALLBACK(wx_gtk_completion_state_changed), this);
 
         g_signal_connect(m_widgetEntry, "changed",
                          G_CALLBACK(wx_gtk_completion_changed), this);
@@ -720,6 +752,12 @@ protected:
         GTKOnPopupShown(show);
     }
 
+    bool GTKEntryHasFocus() const
+    {
+        return (gtk_widget_get_state_flags(GTK_WIDGET(m_widgetEntry)) &
+                    GTK_STATE_FLAG_FOCUS_WITHIN) != 0;
+    }
+
     void GTKMoveSelection(bool down)
     {
         const guint count = g_list_model_get_n_items(G_LIST_MODEL(m_selection));
@@ -750,6 +788,11 @@ protected:
             str = gtk_string_object_get_string(GTK_STRING_OBJECT(item.get()));
 
         GTKShowPopup(false);
+
+        // The wxEVT_TEXT handler of wxTextAutoCompleteDynamic updates the
+        // completions too, possibly only once the key press has been dealt
+        // with, so blocking the signal below is not enough for it.
+        m_accepted = wxString::FromUTF8(str);
 
         // Setting the text emits "changed", which would re-open the popup for
         // what was just accepted, so block ourselves while doing it.
@@ -784,6 +827,12 @@ protected:
     GtkStringFilter* m_filter = nullptr;
     GtkFilterListModel* m_filtered = nullptr;
     GtkSingleSelection* m_selection = nullptr;
+
+    // Owned by the entry.
+    GtkEventController* m_keyController = nullptr;
+
+    // The completion accepted last, for as long as it is still the text.
+    wxString m_accepted;
 #endif // __WXGTK4__
 
     wxDECLARE_NO_COPY_CLASS(wxTextAutoCompleteData);
@@ -972,6 +1021,16 @@ wx_gtk_completion_changed(GtkEditable* WXUNUSED(editable),
                           wxTextAutoCompleteData* data)
 {
     data->GTKUpdateCompletionPopup();
+}
+
+static void
+wx_gtk_completion_state_changed(GtkWidget* widget, GtkStateFlags oldFlags,
+                                wxTextAutoCompleteData* data)
+{
+    const GtkStateFlags flags = gtk_widget_get_state_flags(widget);
+    if ( (oldFlags & GTK_STATE_FLAG_FOCUS_WITHIN) &&
+            !(flags & GTK_STATE_FLAG_FOCUS_WITHIN) )
+        data->GTKHidePopup();
 }
 
 #endif // __WXGTK4__
@@ -1314,13 +1373,25 @@ void wxTextEntry::GetSelection(long *from, long *to) const
 // auto completion
 // ----------------------------------------------------------------------------
 
+void wxTextEntry::GTKDeleteAutoCompleteData()
+{
+#ifdef __WXGTK4__
+    // The dtor can't do this, see the comment there, but the popup being shown
+    // has changed the style of the window.
+    if ( m_autoCompleteData )
+        m_autoCompleteData->GTKHidePopup();
+#endif // __WXGTK4__
+
+    delete m_autoCompleteData;
+    m_autoCompleteData = nullptr;
+}
+
 bool wxTextEntry::DoAutoCompleteStrings(const wxArrayString& choices)
 {
     // Try to update the existing data first.
     if ( !m_autoCompleteData || !m_autoCompleteData->ChangeStrings(choices) )
     {
-        delete m_autoCompleteData;
-        m_autoCompleteData = nullptr;
+        GTKDeleteAutoCompleteData();
 
         // If it failed, try creating a new object for fixed completion.
         wxTextAutoCompleteFixed* const ac = wxTextAutoCompleteFixed::New(this);
@@ -1340,12 +1411,8 @@ bool wxTextEntry::DoAutoCompleteCustom(wxTextCompleter *completer)
     // First deal with the case when we just want to disable auto-completion.
     if ( !completer )
     {
-        if ( m_autoCompleteData )
-        {
-            delete m_autoCompleteData;
-            m_autoCompleteData = nullptr;
-        }
-        //else: Nothing to do, we hadn't used auto-completion even before.
+        // This does nothing if we hadn't used auto-completion even before.
+        GTKDeleteAutoCompleteData();
     }
     else // Have a valid completer.
     {
@@ -1354,8 +1421,7 @@ bool wxTextEntry::DoAutoCompleteCustom(wxTextCompleter *completer)
         if ( !m_autoCompleteData ||
                 !m_autoCompleteData->ChangeCompleter(completer) )
         {
-            delete m_autoCompleteData;
-            m_autoCompleteData = nullptr;
+            GTKDeleteAutoCompleteData();
 
             wxTextAutoCompleteDynamic* const
                 ac = wxTextAutoCompleteDynamic::New(this);
