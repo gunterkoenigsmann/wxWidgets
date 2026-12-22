@@ -1927,6 +1927,21 @@ static bool wxGTKKeyEventAlreadySeen(GtkEventController* controller)
     return false;
 }
 
+// The popover a control such as wxChoice opens is a child of its widget, but
+// the keys pressed while it has the focus are for the popover: Escape closes it
+// and must not close the dialog containing the control.
+static bool wxGTKIsKeyForPopover(GtkEventController* controller)
+{
+    GtkWidget* const widget = gtk_event_controller_get_widget(controller);
+    if ( !GTK_IS_MENU_BUTTON(widget) )
+        return false;
+
+    GtkPopover* const popover =
+        gtk_menu_button_get_popover(GTK_MENU_BUTTON(widget));
+
+    return popover && gtk_widget_get_visible(GTK_WIDGET(popover));
+}
+
 extern "C" {
 
 // GtkEventControllerKey::key-pressed(keyval, keycode, state) -> gboolean.
@@ -1941,6 +1956,9 @@ wx_gtk_key_pressed_callback(GtkEventControllerKey* controller,
         return FALSE;
 
     GtkEventController* const c = GTK_EVENT_CONTROLLER(controller);
+
+    if ( wxGTKIsKeyForPopover(c) )
+        return FALSE;
 
     if ( wxGTKKeyEventAlreadySeen(c) )
         return FALSE;
@@ -6851,10 +6869,15 @@ void wxWindowGTK::ConnectWidget( GtkWidget *widget )
         // "key_press_event" gave us: a look at the press before the widget's
         // own handling of it.
         //
+        // The same goes for the other native controls which have key bindings
+        // of their own, for navigation or for Space.
+        //
         // Only for these widgets, deliberately. Using the capture phase for
         // every window would let the top level's controller claim every key
         // event before it ever reached the focused control.
-        if ( GTK_IS_EDITABLE(focusWidget) || GTK_IS_TEXT_VIEW(focusWidget) )
+        if ( GTK_IS_EDITABLE(focusWidget) || GTK_IS_TEXT_VIEW(focusWidget) ||
+                GTK_IS_LIST_VIEW(focusWidget) || GTK_IS_RANGE(focusWidget) ||
+                    GTK_IS_MENU_BUTTON(focusWidget) )
         {
             gtk_event_controller_set_propagation_phase(keyController,
                                                        GTK_PHASE_CAPTURE);

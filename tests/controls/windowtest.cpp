@@ -58,9 +58,12 @@
 
 #ifdef __WXGTK4__
     #include "wx/button.h"
+    #include "wx/choice.h"
+    #include "wx/listbox.h"
     #include "wx/popupwin.h"
     #include "wx/scrolbar.h"
     #include "wx/scrolwin.h"
+    #include "wx/slider.h"
     #include "wx/gtk/private/wrapgtk.h"
     #include "wx/gtk/private/win_gtk.h"
     #include "wx/private/access.h"
@@ -1258,6 +1261,113 @@ TEST_CASE_METHOD(WindowTestCase, "Window::CaptureByAnotherWindow",
 
     sim.MouseUp();
     CHECK( WaitFor("release", [&]() { return !capturing->HasCapture(); }) );
+}
+
+#endif // wxUSE_UIACTIONSIMULATOR
+
+#if wxUSE_UIACTIONSIMULATOR
+
+// The native controls use some of the keys themselves, but the program must
+// have the chance to handle them first.
+TEST_CASE("Window::NativeControlKeyEvents", "[window][keyboard]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+
+    wxArrayString items;
+    for ( int n = 0; n < 5; ++n )
+        items.push_back(wxString::Format("item %d", n));
+
+    const wxSize size(150, wxDefaultCoord);
+    std::unique_ptr<wxWindow> win;
+    SECTION("wxListBox")
+    {
+        win.reset(new wxListBox(parent, wxID_ANY, wxDefaultPosition,
+                                wxSize(150, 100), items));
+    }
+    SECTION("wxChoice")
+    {
+        win.reset(new wxChoice(parent, wxID_ANY, wxDefaultPosition,
+                               size, items));
+    }
+    SECTION("wxSlider")
+    {
+        win.reset(new wxSlider(parent, wxID_ANY, 5, 0, 10, wxDefaultPosition,
+                               size));
+    }
+    SECTION("wxSlider with labels")
+    {
+        win.reset(new wxSlider(parent, wxID_ANY, 5, 0, 10, wxDefaultPosition,
+                               size, wxSL_LABELS));
+    }
+
+    wxVector<int> keys;
+    win->Bind(wxEVT_KEY_DOWN, [&](wxKeyEvent& event)
+    {
+        keys.push_back(event.GetKeyCode());
+
+        // This one is handled here and must not do anything else.
+        if ( event.GetKeyCode() != WXK_SPACE )
+            event.Skip();
+    });
+
+    win->SetFocus();
+    YieldForAWhile();
+
+    wxUIActionSimulator sim;
+    const int expected[] = { WXK_DOWN, WXK_HOME, WXK_SPACE, 'B' };
+    for ( int key : expected )
+    {
+        sim.Char(key);
+        YieldForAWhile();
+    }
+
+    REQUIRE( keys.size() == WXSIZEOF(expected) );
+    for ( size_t n = 0; n < keys.size(); ++n )
+        CHECK( keys[n] == expected[n] );
+}
+
+TEST_CASE("Window::EscapeInChoicePopup", "[window][keyboard]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+    auto choice = make_unique<wxChoice>(parent, wxID_ANY);
+    choice->Append("one");
+    choice->Append("two");
+
+    // This is how a dialog finds out that it should be closed.
+    int escapes = 0;
+    choice->Bind(wxEVT_CHAR_HOOK, [&](wxKeyEvent& event)
+    {
+        if ( event.GetKeyCode() == WXK_ESCAPE )
+            escapes++;
+        event.Skip();
+    });
+
+    choice->SetFocus();
+    YieldForAWhile();
+
+    GtkWidget* const popover = GTK_WIDGET(
+        gtk_menu_button_get_popover(GTK_MENU_BUTTON(choice->GetHandle())));
+
+    wxUIActionSimulator sim;
+    sim.Char(WXK_SPACE);
+    REQUIRE( WaitFor("popup", [&]()
+        { return gtk_widget_get_mapped(popover) != 0; }, 1000) );
+
+    // This just closes the popup...
+    sim.Char(WXK_ESCAPE);
+    CHECK( WaitFor("popup closed", [&]()
+        { return !gtk_widget_get_mapped(popover); }, 1000) );
+    CHECK( escapes == 0 );
+
+    // ... and only this is for the program.
+    sim.Char(WXK_ESCAPE);
+    CHECK( WaitFor("escape", [&]() { return escapes == 1; }) );
 }
 
 #endif // wxUSE_UIACTIONSIMULATOR

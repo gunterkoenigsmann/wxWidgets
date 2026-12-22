@@ -636,6 +636,9 @@ bool wxSlider::Create(wxWindow *parent,
 #endif // __WXGTK4__/!__WXGTK4__
     g_signal_connect(m_scale, "move_slider", G_CALLBACK(gtk_move_slider), this);
 #ifdef __WXGTK4__
+    // m_widget may be just a box with this widget and its labels.
+    m_focusWidget = m_scale;
+
     // Before the range acts on the key itself; see wx_slider_key_pressed().
     GtkEventController* const keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
