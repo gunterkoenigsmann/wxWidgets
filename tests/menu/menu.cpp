@@ -26,6 +26,7 @@
 #include "wx/translation.h"
 #include "wx/uiaction.h"
 
+#include "testableframe.h"
 #include "waitfor.h"
 
 #ifdef __WXGTK4__
@@ -640,6 +641,63 @@ TEST_CASE_METHOD(MenuTestCase, "Menu::RadioItems", "[menu]")
     menu->Check(MenuTestCase_First + 4, true);
     CHECK( !menu->IsChecked(MenuTestCase_First + 5) );
 }
+
+#ifdef __WXGTK4__
+
+namespace
+{
+
+// Do what choosing the item with this position in its section (and there must
+// be only one of them) does, using the same action as the menu shown by GTK.
+// Returns false if the item is disabled or its action can't be found.
+bool ActivateMenuItemAction(wxFrame* frame, wxMenu* menu, int pos)
+{
+    GMenuModel* const section = g_menu_model_get_item_link(
+        G_MENU_MODEL(menu->GTKGetMenuModel()), 0, G_MENU_LINK_SECTION);
+    if ( !section )
+        return false;
+
+    char* action = nullptr;
+    g_menu_model_get_item_attribute(section, pos, "action", "s", &action);
+    GVariant* const target =
+        g_menu_model_get_item_attribute_value(section, pos, "target", nullptr);
+
+    const bool ok = action &&
+        gtk_widget_activate_action_variant(frame->GetHandle(), action, target);
+
+    if ( target )
+        g_variant_unref(target);
+    g_free(action);
+    g_object_unref(section);
+
+    return ok;
+}
+
+} // anonymous namespace
+
+TEST_CASE_METHOD(MenuTestCase, "Menu::AppendSubMenuWhenAttached",
+                 "[menu][gtk]")
+{
+    wxMenu* const menu = new wxMenu;
+    menu->Append(MenuTestCase_First, "Item");
+    m_frame->GetMenuBar()->Append(menu, "&Dynamic");
+
+    // The menu is in use already when it gets the submenu.
+    wxMenu* const submenu = new wxMenu;
+    submenu->Append(MenuTestCase_First + 1, "Item in submenu");
+    wxMenuItem* const item = menu->AppendSubMenu(submenu, "Submenu");
+
+    EventCounter chosen(m_frame, wxEVT_MENU);
+    CHECK( ActivateMenuItemAction(m_frame, submenu, 0) );
+    CHECK( chosen.GetCount() == 1 );
+
+    // And it is not left behind when it is removed.
+    menu->Remove(item);
+    CHECK( !ActivateMenuItemAction(m_frame, submenu, 0) );
+    delete item;
+}
+
+#endif // __WXGTK4__
 
 TEST_CASE_METHOD(MenuTestCase, "Menu::RemoveAdd", "[menu]")
 {

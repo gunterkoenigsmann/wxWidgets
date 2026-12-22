@@ -160,6 +160,10 @@ private:
     void GtkAppend(wxMenuItem* item, int pos = -1);
 
 #ifdef __WXGTK4__
+    // The widget the actions of the top level menu containing this one are
+    // installed on, null if it is in neither a menu bar nor popped up.
+    GtkWidget* GTKGetActionTarget() const;
+
     GMenu* m_menuModel;
     GSimpleActionGroup* m_actionGroup;
     wxString m_actionPrefix;

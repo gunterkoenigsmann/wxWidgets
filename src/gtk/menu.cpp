@@ -1811,6 +1811,20 @@ void wxMenu::GTKUninstallActions(GtkWidget* widget)
     }
 }
 
+GtkWidget* wxMenu::GTKGetActionTarget() const
+{
+    const wxMenu* top = this;
+    while ( top->GetParent() )
+        top = top->GetParent();
+
+    if ( top->m_popover )
+        return gtk_widget_get_parent(top->m_popover);
+
+    const wxMenuBar* const menubar = top->GetMenuBar();
+
+    return menubar ? GetActionTarget(menubar->GetFrame()) : nullptr;
+}
+
 void wxMenu::GTKOnRadioSelected(const char* actionName, const wxString& target)
 {
     // GTK only tells us which item of the group is selected now, so update the
@@ -2070,12 +2084,19 @@ void wxMenu::SetTitle(const wxString& title)
 
 void wxMenu::GtkAppend(wxMenuItem* mitem, int pos)
 {
-    // Neither is used: the model is regenerated from the item list, which the
-    // base class has already updated for us.
-    wxUnusedVar(mitem);
+    // Not used: the model is regenerated from the item list, which the base
+    // class has already updated for us.
     wxUnusedVar(pos);
 
     GTKRebuildModel();
+
+    // If this menu is in use already, the actions of the new submenu have to
+    // be made available where those of this one are.
+    if ( wxMenu* const submenu = mitem->GetSubMenu() )
+    {
+        if ( GtkWidget* const target = GTKGetActionTarget() )
+            submenu->GTKInstallActions(target);
+    }
 }
 
 #else // !__WXGTK4__
@@ -2235,8 +2256,13 @@ wxMenuItem* wxMenu::DoInsert(size_t pos, wxMenuItem *item)
 
 wxMenuItem *wxMenu::DoRemove(wxMenuItem *item)
 {
+    GtkWidget* const target = GTKGetActionTarget();
+
     if ( !wxMenuBase::DoRemove(item) )
         return nullptr;
+
+    if ( target && item->IsSubMenu() )
+        item->GetSubMenu()->GTKUninstallActions(target);
 
     // The item's action is dropped by the rebuild below, so make sure the item
     // doesn't keep referring to it.
