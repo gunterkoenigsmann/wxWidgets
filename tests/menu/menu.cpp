@@ -248,6 +248,9 @@ TEST_CASE_METHOD(MenuTestCase, "Menu::FindInMenubar", "[menu]")
     CHECK( menu );
 }
 
+#ifdef __WXGTK__
+
+// Only wxGTK also looks for the menu title among the submenus.
 TEST_CASE_METHOD(MenuTestCase, "Menu::FindInSecondSubMenu", "[menu]")
 {
     wxMenu* const menu = new wxMenu;
@@ -264,6 +267,8 @@ TEST_CASE_METHOD(MenuTestCase, "Menu::FindInSecondSubMenu", "[menu]")
     CHECK( bar->FindMenuItem("One", "In one") == MenuTestCase_First );
     CHECK( bar->FindMenuItem("Two", "In two") == MenuTestCase_First + 1 );
 }
+
+#endif // __WXGTK__
 
 TEST_CASE_METHOD(MenuTestCase, "Menu::FindInMenu", "[menu]")
 {
