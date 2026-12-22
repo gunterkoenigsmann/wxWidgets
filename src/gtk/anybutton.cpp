@@ -66,21 +66,39 @@ wxgtk_button_released_callback(GtkWidget *WXUNUSED(widget), wxAnyButton *button)
 }
 
 #ifdef __WXGTK4__
-// GtkButton has no "pressed"/"released" signals under GTK4; what they told wx
-// about is the "active" property, which is still there.
+// GtkButton has no "pressed", "released", "enter" or "leave" signals under
+// GTK4. The widget state flags carry the same information: the button is
+// ACTIVE while it is held down and PRELIGHT while the pointer is over it.
 static void
-wxgtk_button_active_callback(GObject* obj, GParamSpec*, wxAnyButton* button)
+wxgtk_button_pressed_state_callback(GtkWidget* widget,
+                                    GtkStateFlags oldFlags,
+                                    wxAnyButton* button)
 {
-    if ( button->GTKShouldIgnoreEvent() )
+    const bool isPressed =
+        (gtk_widget_get_state_flags(widget) & GTK_STATE_FLAG_ACTIVE) != 0;
+    if ( isPressed == ((oldFlags & GTK_STATE_FLAG_ACTIVE) != 0) )
         return;
 
-    gboolean active = FALSE;
-    g_object_get(obj, "active", &active, nullptr);
-
-    if ( active )
-        button->GTKPressed();
+    if ( isPressed )
+        wxgtk_button_press_callback(widget, button);
     else
-        button->GTKReleased();
+        wxgtk_button_released_callback(widget, button);
+}
+
+static void
+wxgtk_button_current_state_callback(GtkWidget* widget,
+                                    GtkStateFlags oldFlags,
+                                    wxAnyButton* button)
+{
+    const bool isCurrent =
+        (gtk_widget_get_state_flags(widget) & GTK_STATE_FLAG_PRELIGHT) != 0;
+    if ( isCurrent == ((oldFlags & GTK_STATE_FLAG_PRELIGHT) != 0) )
+        return;
+
+    if ( isCurrent )
+        wxgtk_button_enter_callback(widget, button);
+    else
+        wxgtk_button_leave_callback(widget, button);
 }
 #endif // __WXGTK4__
 
@@ -275,6 +293,7 @@ void ButtonSetContent(GtkWidget* button, GtkWidget* image, const wxString& label
     }
     else
     {
+        gtk_button_set_use_underline(GTK_BUTTON(button), TRUE);
         gtk_button_set_label(GTK_BUTTON(button), label.utf8_str());
     }
 
@@ -358,8 +377,9 @@ void wxAnyButton::DoSetBitmap(const wxBitmapBundle& bitmap, State which)
                 if ( !ButtonGetImage(m_widget) )
                 {
                     ButtonSetContent(m_widget, wxGtkImage::New(this),
-                                     HasFlag(wxBU_NOTEXT) ? wxString()
-                                                          : GetLabel());
+                                     HasFlag(wxBU_NOTEXT)
+                                        ? wxString()
+                                        : GTKConvertMnemonics(GetLabel()));
 
                     // Rebuilding the child recreates the label, so reapply the
                     // styles to preserve its font and colour.
@@ -370,7 +390,8 @@ void wxAnyButton::DoSetBitmap(const wxBitmapBundle& bitmap, State which)
             {
                 if ( ButtonGetImage(m_widget) )
                 {
-                    ButtonSetContent(m_widget, nullptr, GetLabel());
+                    ButtonSetContent(m_widget, nullptr,
+                                     GTKConvertMnemonics(GetLabel()));
                     GTKApplyWidgetStyle();
                 }
             }
@@ -424,15 +445,11 @@ void wxAnyButton::DoSetBitmap(const wxBitmapBundle& bitmap, State which)
                     // we need to install the callbacks to be notified about
                     // the button pressed state change
 #ifdef __WXGTK4__
-                    // GtkButton's "pressed" and "released" signals are gone --
-                    // a button is driven by a gesture now, and the state they
-                    // reported is the "active" property, which is still there
-                    // and is what a bitmap for State_Pressed follows.
                     g_signal_connect
                     (
                         m_widget,
-                        "notify::active",
-                        G_CALLBACK(wxgtk_button_active_callback),
+                        "state-flags-changed",
+                        G_CALLBACK(wxgtk_button_pressed_state_callback),
                         this
                     );
 #else
@@ -460,6 +477,14 @@ void wxAnyButton::DoSetBitmap(const wxBitmapBundle& bitmap, State which)
                 {
                     // we don't need to be notified about the button pressed
                     // state changes any more
+#ifdef __WXGTK4__
+                    g_signal_handlers_disconnect_by_func
+                    (
+                        m_widget,
+                        (gpointer)wxgtk_button_pressed_state_callback,
+                        this
+                    );
+#else
                     g_signal_handlers_disconnect_by_func
                     (
                         m_widget,
@@ -473,6 +498,7 @@ void wxAnyButton::DoSetBitmap(const wxBitmapBundle& bitmap, State which)
                         (gpointer)wxgtk_button_released_callback,
                         this
                     );
+#endif // __WXGTK4__/!__WXGTK4__
 
                     // also make sure we don't remain stuck in pressed state
                     if ( m_isPressed )
@@ -493,6 +519,15 @@ void wxAnyButton::DoSetBitmap(const wxBitmapBundle& bitmap, State which)
             {
                 if ( !m_bitmaps[which].IsOk() )
                 {
+#ifdef __WXGTK4__
+                    g_signal_connect
+                    (
+                        m_widget,
+                        "state-flags-changed",
+                        G_CALLBACK(wxgtk_button_current_state_callback),
+                        this
+                    );
+#else
                     g_signal_connect
                     (
                         m_widget,
@@ -508,12 +543,21 @@ void wxAnyButton::DoSetBitmap(const wxBitmapBundle& bitmap, State which)
                         G_CALLBACK(wxgtk_button_leave_callback),
                         this
                     );
+#endif // __WXGTK4__/!__WXGTK4__
                 }
             }
             else // no valid bitmap
             {
                 if ( m_bitmaps[which].IsOk() )
                 {
+#ifdef __WXGTK4__
+                    g_signal_handlers_disconnect_by_func
+                    (
+                        m_widget,
+                        (gpointer)wxgtk_button_current_state_callback,
+                        this
+                    );
+#else
                     g_signal_handlers_disconnect_by_func
                     (
                         m_widget,
@@ -527,6 +571,7 @@ void wxAnyButton::DoSetBitmap(const wxBitmapBundle& bitmap, State which)
                         (gpointer)wxgtk_button_leave_callback,
                         this
                     );
+#endif // __WXGTK4__/!__WXGTK4__
 
                     if ( m_isCurrent )
                     {
