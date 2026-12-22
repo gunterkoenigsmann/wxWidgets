@@ -127,5 +127,62 @@ TEST_CASE_METHOD(FrameTestCase, "Frame::Bars", "[frame][gtk]")
         CHECK( tool.x == 0 );
 }
 
+TEST_CASE_METHOD(FrameTestCase, "ToolBar::ChangeTool", "[toolbar][gtk]")
+{
+    const wxBitmap bmp = wxArtProvider::GetBitmap(wxART_NEW);
+
+    wxToolBar* const toolBar = m_frame->CreateToolBar();
+    toolBar->AddTool(1, "Dropdown", bmp, "old", wxITEM_DROPDOWN);
+    toolBar->AddTool(2, "Disabled", bmp);
+    toolBar->Realize();
+
+    // Return the first widget satisfying the predicate, depth first.
+    const std::function<GtkWidget* (GtkWidget*,
+                                    const std::function<bool (GtkWidget*)>&)>
+        find = [&find](GtkWidget* widget,
+                       const std::function<bool (GtkWidget*)>& pred)
+    {
+        if ( pred(widget) )
+            return widget;
+
+        for ( GtkWidget* child = gtk_widget_get_first_child(widget);
+              child;
+              child = gtk_widget_get_next_sibling(child) )
+        {
+            if ( GtkWidget* const found = find(child, pred) )
+                return found;
+        }
+
+        return static_cast<GtkWidget*>(nullptr);
+    };
+
+    const auto findWithTip = [&](const char* tip)
+    {
+        return find(toolBar->GetHandle(), [tip](GtkWidget* widget)
+        {
+            return g_strcmp0(gtk_widget_get_tooltip_text(widget), tip) == 0;
+        });
+    };
+
+    // The new tooltip replaces the old one, instead of just adding to it.
+    CHECK( findWithTip("old") );
+    toolBar->SetToolShortHelp(1, "new");
+    CHECK( findWithTip("new") );
+    CHECK( !findWithTip("old") );
+
+    // The tool which is disabled already must show the new bitmap.
+    toolBar->SetToolShortHelp(2, "disabled");
+    toolBar->EnableTool(2, false);
+    const auto shown = [&]()
+    {
+        GtkWidget* const image = find(findWithTip("disabled"),
+            [](GtkWidget* widget) { return GTK_IS_IMAGE(widget) != 0; });
+        return image ? gtk_image_get_paintable(GTK_IMAGE(image)) : nullptr;
+    };
+
+    GdkPaintable* const old = shown();
+    toolBar->SetToolDisabledBitmap(2, wxArtProvider::GetBitmap(wxART_ERROR));
+    CHECK( shown() != old );
+}
 
 #endif // __WXGTK4__ && wxUSE_STATUSBAR && wxUSE_TOOLBAR
