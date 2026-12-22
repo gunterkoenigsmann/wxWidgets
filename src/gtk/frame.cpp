@@ -240,7 +240,15 @@ void wxFrame::SetToolBar(wxToolBar *toolbar)
             {
                 hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
                 gtk_widget_set_visible(hbox, TRUE);
+#ifdef __WXGTK4__
+                // Boxes have no separate end to pack at, so keep the place of
+                // m_wxwindow explicitly: a status bar must stay below it.
+                gtk_widget_set_vexpand(hbox, TRUE);
+                gtk_box_insert_child_after(GTK_BOX(m_mainWidget), hbox,
+                                           m_wxwindow);
+#else
                 gtk_box_pack_start(GTK_BOX(m_mainWidget), hbox, true, true, 0);
+#endif
                 g_object_ref(m_wxwindow);
                 wx_gtk_widget_remove_from_parent(m_wxwindow);
                 gtk_box_pack_start(GTK_BOX(hbox), m_wxwindow, true, true, 0);
@@ -262,7 +270,13 @@ void wxFrame::SetToolBar(wxToolBar *toolbar)
             if (m_frameMenuBar)
                 pos = 1;  // below menubar
             if (toolbar->HasFlag(wxTB_BOTTOM))
+            {
+#ifdef __WXGTK4__
+                pos += 1;  // below client area (m_wxwindow)
+#else
                 pos += 2;  // below client area (m_wxwindow)
+#endif
+            }
             gtk_box_reorder_child(
                 GTK_BOX(m_mainWidget), toolbar->m_widget, pos);
         }

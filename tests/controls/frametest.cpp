@@ -16,6 +16,18 @@
 
 #include "testableframe.h"
 
+#if defined(__WXGTK4__) && wxUSE_STATUSBAR && wxUSE_TOOLBAR
+    #include "wx/artprov.h"
+    #include "wx/statusbr.h"
+    #include "wx/toolbar.h"
+
+    #include "wx/gtk/private/wrapgtk.h"
+
+    #include "waitfor.h"
+
+    #include <functional>
+#endif
+
 class FrameTestCase
 {
 public:
@@ -59,3 +71,61 @@ TEST_CASE_METHOD(FrameTestCase, "Frame::Close", "[frame]")
 
     CHECK(close.GetCount() == 1);
 }
+
+#if defined(__WXGTK4__) && wxUSE_STATUSBAR && wxUSE_TOOLBAR
+
+TEST_CASE_METHOD(FrameTestCase, "Frame::Bars", "[frame][gtk]")
+{
+    // Create the status bar first, as it must stay the last one nevertheless.
+    wxStatusBar* const statusBar = m_frame->CreateStatusBar();
+
+    long style = 0;
+    SECTION("Top") { style = wxTB_HORIZONTAL; }
+    SECTION("Bottom") { style = wxTB_BOTTOM; }
+    SECTION("Left") { style = wxTB_LEFT; }
+    SECTION("Right") { style = wxTB_RIGHT; }
+
+    wxToolBar* const toolBar = m_frame->CreateToolBar(style);
+    toolBar->AddTool(wxID_ANY, "Tool", wxArtProvider::GetBitmap(wxART_NEW));
+    toolBar->Realize();
+
+    m_frame->SetSize(400, 300);
+
+    GtkWidget* const top = m_frame->GetHandle();
+    const auto rectOf = [top](wxWindow* win)
+    {
+        graphene_rect_t r = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+        if ( !gtk_widget_compute_bounds(win->GetHandle(), top, &r) )
+            return wxRect();
+        return wxRect(int(r.origin.x), int(r.origin.y),
+                      int(r.size.width), int(r.size.height));
+    };
+
+    REQUIRE( WaitFor("layout", [&]()
+        {
+            return rectOf(toolBar).width > 0 && rectOf(statusBar).width > 300;
+        }, 1000) );
+
+    const wxRect tool = rectOf(toolBar);
+    const wxRect status = rectOf(statusBar);
+    INFO("Tool bar at " << tool.x << "," << tool.y << " "
+            << tool.width << "x" << tool.height
+            << ", status bar at " << status.x << "," << status.y << " "
+            << status.width << "x" << status.height);
+
+    CHECK( tool.GetBottom() < status.y );
+    CHECK( status.x == 0 );
+
+    if ( style == wxTB_BOTTOM )
+        CHECK( tool.y > 100 );
+    else
+        CHECK( tool.y == 0 );
+
+    if ( style == wxTB_RIGHT )
+        CHECK( tool.x > 200 );
+    else
+        CHECK( tool.x == 0 );
+}
+
+
+#endif // __WXGTK4__ && wxUSE_STATUSBAR && wxUSE_TOOLBAR
