@@ -727,6 +727,28 @@ TEST_CASE_METHOD(MenuTestCase, "Menu::AppendSubMenuWhenAttached",
     delete item;
 }
 
+TEST_CASE_METHOD(MenuTestCase, "Menu::PopupOutlivesWindow", "[menu][gtk]")
+{
+    wxWindow* const win = new wxWindow(m_frame, wxID_ANY);
+    m_frame->Show();
+    YieldForAWhile();
+
+    wxMenu menu;
+    menu.Append(wxID_ANY, "Item");
+
+    // This is what choosing "Close" from the menu of a window may do.
+    bool opened = false;
+    menu.Bind(wxEVT_MENU_OPEN, [&](wxMenuEvent&)
+    {
+        opened = true;
+        wxTheApp->CallAfter([win]() { win->Destroy(); });
+    });
+
+    // Returning at all, without any GTK errors, is what is tested here.
+    win->PopupMenu(&menu, wxPoint(5, 5));
+    CHECK( opened );
+}
+
 #endif // __WXGTK4__
 
 TEST_CASE_METHOD(MenuTestCase, "Menu::RemoveAdd", "[menu]")

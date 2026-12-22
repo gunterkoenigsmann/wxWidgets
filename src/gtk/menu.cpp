@@ -32,6 +32,7 @@
 #include "wx/stockitem.h"
 
 #include "wx/vector.h"
+#include "wx/weakref.h"
 
 #include "wx/gtk/private.h"
 #ifdef __WXGTK4__
@@ -301,6 +302,13 @@ static void wx_menu_popover_closed(GtkPopover*, gpointer user_data)
 
     if ( g_main_loop_is_running(data->loop) )
         g_main_loop_quit(data->loop);
+}
+
+// "unmap" of the same popover, which is all that happens to it when the window
+// it is shown over is destroyed
+static void wx_menu_popover_unmap(GtkWidget*, gpointer user_data)
+{
+    wx_menu_popover_closed(nullptr, user_data);
 }
 
 // "show" and "hide" of the popover a menu bar opens for one of its menus. The
@@ -1861,6 +1869,10 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
     GtkWidget* const parent = win->m_wxwindow ? win->m_wxwindow : win->m_widget;
     wxCHECK_MSG( parent, false, wxT("invalid window") );
 
+    // A handler of the events sent below may destroy the window.
+    const wxWeakRef<wxWindow> winAlive(win);
+    g_object_ref(parent);
+
     SetupBitmaps(win);
     GTKInstallActions(parent);
 
@@ -1915,6 +1927,11 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
                      G_CALLBACK(wx_menu_popover_show), &data);
     g_signal_connect(m_popover, "closed",
                      G_CALLBACK(wx_menu_popover_closed), &data);
+    g_signal_connect(m_popover, "unmap",
+                     G_CALLBACK(wx_menu_popover_unmap), &data);
+
+    GtkWidget* const popover = m_popover;
+    g_object_ref(popover);
 
     gtk_popover_popup(GTK_POPOVER(m_popover));
 
@@ -1927,17 +1944,22 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
     m_popupLoop = nullptr;
     g_main_loop_unref(data.loop);
 
-    if ( m_popover )
+    g_signal_handlers_disconnect_by_data(popover, &data);
+    if ( gtk_widget_get_parent(popover) )
+        gtk_widget_unparent(popover);
+    g_object_unref(popover);
+    m_popover = nullptr;
+
+    // The invoking window is where the event goes, so without it there is
+    // nobody left to tell.
+    if ( winAlive )
     {
-        g_signal_handlers_disconnect_by_data(m_popover, &data);
-        gtk_widget_unparent(m_popover);
-        m_popover = nullptr;
+        wxMenuEvent event(wxEVT_MENU_CLOSE, -1, this);
+        DoCommonMenuCallbackCode(this, event);
     }
 
-    wxMenuEvent event(wxEVT_MENU_CLOSE, -1, this);
-    DoCommonMenuCallbackCode(this, event);
-
     GTKUninstallActions(parent);
+    g_object_unref(parent);
 
     return true;
 }
