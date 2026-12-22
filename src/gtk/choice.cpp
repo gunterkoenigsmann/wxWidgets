@@ -797,6 +797,10 @@ void wxChoice::SetString(unsigned int n, const wxString &text)
     gtk_string_list_splice(m_itemModel, n, 1, additions);
 
     GTKRestoreSelection(sel);
+
+    // The selected item is still selected, but looks differently now.
+    if ( sel == int(n) )
+        GTKUpdateSelectionDisplay();
 #else
     GtkComboBox* combobox = GTK_COMBO_BOX( m_widget );
 

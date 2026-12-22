@@ -17,6 +17,14 @@
 #endif // WX_PRECOMP
 
 #include "itemcontainertest.h"
+#include "testableframe.h"
+#include "waitfor.h"
+
+#include "wx/uiaction.h"
+
+#ifdef __WXGTK4__
+    #include "wx/gtk/private/wrapgtk.h"
+#endif // __WXGTK4__
 
 #include <memory>
 
@@ -104,4 +112,29 @@ TEST_CASE_METHOD(ChoiceTestCase, "Choice::GetBestSize", "[choice]")
     CHECK(bestSize.GetHeight() < m_choice->FromDIP(35));
 }
 
+#ifdef __WXGTK4__
+
+TEST_CASE_METHOD(ChoiceTestCase, "Choice::ChangeSelectedString",
+                 "[choice][gtk]")
+{
+    m_choice->Append("first");
+    m_choice->Append("second");
+    m_choice->SetSelection(1);
+
+    const auto shown = [this]()
+    {
+        GtkWidget* const label =
+            gtk_menu_button_get_child(GTK_MENU_BUTTON(m_choice->GetHandle()));
+        return wxString::FromUTF8(gtk_label_get_label(GTK_LABEL(label)));
+    };
+
+    CHECK( shown() == "second" );
+
+    m_choice->SetString(1, "changed");
+    CHECK( m_choice->GetStringSelection() == "changed" );
+    CHECK( shown() == "changed" );
+}
+
+
+#endif // __WXGTK4__
 #endif //wxUSE_CHOICE
