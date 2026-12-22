@@ -43,14 +43,13 @@ public:
     // the action group of the item's menu. See docs/gtk/gtk4-phase-menu-design.md.
     //
     // Name of this item's action, without the menu's prefix, e.g. "i42" for a
-    // normal or check item and "r7" for a radio item, in which case the action
-    // is shared with the rest of the radio group. Empty for separators and for
-    // sub menu items, which have no action of their own.
+    // normal or check item and "r7" for a radio item. Empty for separators and
+    // for sub menu items, which have no action of their own.
     const wxString& GTKGetActionName() const { return m_actionName; }
     void GTKSetActionName(const wxString& name) { m_actionName = name; }
 
-    // For radio items, the target value identifying this item within its radio
-    // group's shared action; empty for all other kinds.
+    // For radio items, the target value, which is what the state of the action
+    // is while the item is checked; empty for all other kinds.
     const wxString& GTKGetRadioTarget() const { return m_radioTarget; }
     void GTKSetRadioTarget(const wxString& target) { m_radioTarget = target; }
 

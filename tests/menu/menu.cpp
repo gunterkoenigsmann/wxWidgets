@@ -675,6 +675,36 @@ bool ActivateMenuItemAction(wxFrame* frame, wxMenu* menu, int pos)
 
 } // anonymous namespace
 
+TEST_CASE_METHOD(MenuTestCase, "Menu::DisableRadioItem", "[menu][gtk]")
+{
+    wxMenu* const menu = new wxMenu;
+    for ( int n = 0; n < 3; ++n )
+    {
+        menu->AppendRadioItem(MenuTestCase_First + n,
+                              wxString::Format("Radio %d", n));
+    }
+    m_frame->GetMenuBar()->Append(menu, "&Radio");
+
+    EventCounter chosen(m_frame, wxEVT_MENU);
+
+    // Only the item itself is affected.
+    menu->Enable(MenuTestCase_First + 1, false);
+    ActivateMenuItemAction(m_frame, menu, 1);
+    CHECK( chosen.GetCount() == 0 );
+    CHECK( menu->IsChecked(MenuTestCase_First) );
+
+    CHECK( ActivateMenuItemAction(m_frame, menu, 2) );
+    CHECK( chosen.GetCount() == 1 );
+    CHECK( menu->IsChecked(MenuTestCase_First + 2) );
+    CHECK( !menu->IsChecked(MenuTestCase_First) );
+
+    // Choosing the same item again changes nothing.
+    chosen.Clear();
+    ActivateMenuItemAction(m_frame, menu, 2);
+    CHECK( chosen.GetCount() == 0 );
+    CHECK( menu->IsChecked(MenuTestCase_First + 2) );
+}
+
 TEST_CASE_METHOD(MenuTestCase, "Menu::AppendSubMenuWhenAttached",
                  "[menu][gtk]")
 {

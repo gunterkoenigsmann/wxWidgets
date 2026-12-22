@@ -128,9 +128,9 @@ public:
     void GTKInstallActions(GtkWidget* widget);
     void GTKUninstallActions(GtkWidget* widget);
 
-    // Called when one of our radio group actions changed state, with the bare
-    // action name and the target value of the item which is now selected.
-    void GTKOnRadioSelected(const char* actionName, const wxString& target);
+    // Check this radio item of ours and uncheck the others of its group,
+    // without sending any events.
+    void GTKSelectRadioItem(wxMenuItem* selected);
 
     // Show this menu as a popup over the given window, blocking until it is
     // dismissed, as wxWindow::PopupMenu() is documented to do.

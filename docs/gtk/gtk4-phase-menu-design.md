@@ -99,7 +99,7 @@ attribute, which at first reading looked like it ruled out arbitrary
 | `wxMenu` | a `GMenu` (the model) + a `GSimpleActionGroup` (the behaviour) |
 | `wxMenuItem`, normal | `GMenuItem` + `GSimpleAction`, stateless |
 | `wxMenuItem`, check | `GMenuItem` + `GSimpleAction` with boolean state |
-| `wxMenuItem`, radio | `GMenuItem` with a target + one `GSimpleAction` with string state shared by the whole radio run |
+| `wxMenuItem`, radio | `GMenuItem` with a target + `GSimpleAction` with string state, equal to the target if checked |
 | `wxMenuItem`, separator | a section boundary (`g_menu_append_section`) |
 | `wxMenuItem`, submenu | `g_menu_append_submenu()` referencing the sub-`GMenu` |
 | `wxMenuBar` | a `GMenu` of submenus, rendered by `GtkPopoverMenuBar` |
@@ -134,7 +134,7 @@ to the `GAction`, which is what keeps an open menu responsive.
 ### 3.2 Action naming
 
 Each `wxMenu` owns a `GSimpleActionGroup` and a process-unique prefix,
-`wxmN`. Item actions are named `iN` (unique serial) and radio-group actions
+`wxmN`. Item actions are named `iN` (unique serial) and those of radio items
 `rN`, so a fully qualified name looks like `wxm7.i42`.
 
 Actions live in the group of the menu that owns the item -- they are never
@@ -152,15 +152,20 @@ for free by using widgets.
 
 GTK4 renders a menu item as a radio (rather than a check) when the item
 carries a *target* and its action carries *state*; the item is drawn selected
-when state equals target. So a radio run needs one shared stateful action.
+when state equals target.
+
+GTK4 means a radio run to share one action, with a different target for each
+item. But it is the action which is enabled or disabled, so disabling one item
+would disable them all. Each radio item therefore has an action of its own, all
+with the same target, and wx does what sharing it would do: selecting an item
+sets the state of its action to the target and resets that of the others in
+the run, see `wxMenu::GTKSelectRadioItem()`.
 
 wx determines radio groups by adjacency -- a maximal run of consecutive
 `wxITEM_RADIO` items -- which is also what the GTK3 backend reconstructed by
-hand in `wxMenu::GtkAppend()`. Because the model is rebuilt wholesale anyway,
-the runs are simply recomputed on each rebuild and one string-state action is
-created per run, with each member's target being its index within the run.
-The hand-rolled "look at the previous item, then the next item" group-joining
-logic in the GTK3 path disappears.
+hand in `wxMenu::GtkAppend()`. Here the run is simply looked up in the list of
+items whenever it is needed. The hand-rolled "look at the previous item, then
+the next item" group-joining logic in the GTK3 path disappears.
 
 ### 3.4 Menubar `EnableTop()`
 

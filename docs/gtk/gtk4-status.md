@@ -1907,8 +1907,6 @@ just recomputed on each rebuild.
   owns the `GtkPopoverMenu` and watches its `show`/`closed` signals.
   `GtkPopoverMenuBar` creates its drop-down popovers internally and does not
   expose them. `UpdateUI()` on menu open is likewise popup-only.
-- **Disabling one radio item disables its whole group**, because a GTK4 radio
-  group is a single action and the enabled state lives on the action.
 - **`wxMENU_TEAROFF` and `wxMB_DOCKABLE`** are accepted and ignored;
   `GtkTearoffMenuItem` and `GtkHandleBox` are both gone.
 - **Stock accelerators.** `gtk_stock_lookup()` is gone, so `wxID_COPY` no
