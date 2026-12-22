@@ -135,6 +135,67 @@ TEST_CASE_METHOD(ChoiceTestCase, "Choice::ChangeSelectedString",
     CHECK( shown() == "changed" );
 }
 
+#if wxUSE_UIACTIONSIMULATOR
+
+TEST_CASE_METHOD(ChoiceTestCase, "Choice::CancelPopup", "[choice][gtk]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    for ( int n = 0; n < 100; ++n )
+        m_choice->Append(wxString::Format("item %d", n));
+    m_choice->SetSelection(80);
+    m_choice->SetSize(m_choice->GetBestSize());
+
+    EventCounter selected(m_choice.get(), wxEVT_CHOICE);
+
+    GtkWidget* const popover = GTK_WIDGET(
+        gtk_menu_button_get_popover(GTK_MENU_BUTTON(m_choice->GetHandle())));
+    const auto isShown = [popover]()
+    {
+        return gtk_widget_get_mapped(popover) != 0;
+    };
+
+    YieldForAWhile();
+
+    wxUIActionSimulator sim;
+    const wxSize size = m_choice->GetSize();
+    sim.MouseMove(m_choice->ClientToScreen(wxPoint(size.x / 2, size.y / 2)));
+    wxYield();
+    sim.MouseClick();
+    REQUIRE( WaitFor("popup", isShown, 1000) );
+
+    // The current item must be visible when it opens.
+    GtkAdjustment* const adj = gtk_scrolled_window_get_vadjustment(
+        GTK_SCROLLED_WINDOW(gtk_popover_get_child(GTK_POPOVER(popover))));
+    CHECK( WaitFor("scroll", [adj]()
+        { return gtk_adjustment_get_value(adj) > 0; }) );
+
+    // Moving through the list is not choosing from it...
+    sim.Char(WXK_UP);
+    YieldForAWhile();
+    sim.Char(WXK_UP);
+    YieldForAWhile();
+    CHECK( m_choice->GetSelection() == 80 );
+
+    // ... and neither is closing it.
+    sim.Char(WXK_ESCAPE);
+    REQUIRE( WaitFor("popup closed", [&]() { return !isShown(); }, 1000) );
+    CHECK( m_choice->GetSelection() == 80 );
+    CHECK( selected.GetCount() == 0 );
+
+    // The control: activating an item does choose it.
+    sim.MouseClick();
+    REQUIRE( WaitFor("popup again", isShown, 1000) );
+    sim.Char(WXK_UP);
+    YieldForAWhile();
+    sim.Char(WXK_RETURN);
+    CHECK( WaitFor("selection", [&]() { return selected.GetCount() == 1; }) );
+    CHECK( m_choice->GetSelection() == 79 );
+}
+
+#endif // wxUSE_UIACTIONSIMULATOR
 
 #endif // __WXGTK4__
+
 #endif //wxUSE_CHOICE

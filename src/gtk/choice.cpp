@@ -161,6 +161,40 @@ wx_gtk_choice_popover_show(GtkWidget* popover, GtkWidget* button)
     gtk_widget_set_size_request(scrolled, gtk_widget_get_width(button), -1);
 }
 
+#if GTK_CHECK_VERSION(4,12,0)
+// Show the selected item, and start the keyboard navigation from it.
+static gboolean
+wx_gtk_choice_scroll_to_selected(GtkWidget* listview, GdkFrameClock*, void*)
+{
+    // Before its first layout the list doesn't know where its items are, so
+    // try again in the next frame.
+    if ( gtk_widget_get_height(listview) <= 0 )
+        return G_SOURCE_CONTINUE;
+
+    GtkSelectionModel* const
+        model = gtk_list_view_get_model(GTK_LIST_VIEW(listview));
+    const guint pos =
+        gtk_single_selection_get_selected(GTK_SINGLE_SELECTION(model));
+    if ( pos != GTK_INVALID_LIST_POSITION )
+    {
+        gtk_list_view_scroll_to(GTK_LIST_VIEW(listview), pos,
+                                GTK_LIST_SCROLL_FOCUS, nullptr);
+    }
+
+    return G_SOURCE_REMOVE;
+}
+#endif // GTK 4.12
+
+static void wx_gtk_choice_popup_shown(GtkWidget*, wxChoice* choice)
+{
+    choice->GTKOnPopupShown();
+}
+
+static void wx_gtk_choice_popup_hidden(GtkWidget*, wxChoice* choice)
+{
+    choice->GTKOnPopupHidden();
+}
+
 } // extern "C"
 
 // A factory building one left aligned, ellipsizing label per item.
@@ -206,6 +240,8 @@ void wxChoice::Init()
     m_listSelection = nullptr;
     m_listView = nullptr;
     m_dropButton = nullptr;
+    m_popupShown = false;
+    m_popupSelection = wxNOT_FOUND;
 #else
     m_stringCellIndex = 0;
 #endif
@@ -364,6 +400,13 @@ wxChoice::~wxChoice()
     delete m_strings;
 
 #ifdef __WXGTK4__
+    // Destroying the widget hides the popover, too late for this object.
+    if ( m_dropButton )
+    {
+        g_signal_handlers_disconnect_by_data(
+            gtk_menu_button_get_popover(GTK_MENU_BUTTON(m_dropButton)), this);
+    }
+
     if ( m_itemModel )
     {
         g_object_unref(m_itemModel);
@@ -443,6 +486,10 @@ GtkWidget* wxChoice::GTKCreateItemPopover()
 
     g_signal_connect(popover, "show",
                      G_CALLBACK(wx_gtk_choice_popover_show), m_dropButton);
+    g_signal_connect(popover, "show",
+                     G_CALLBACK(wx_gtk_choice_popup_shown), this);
+    g_signal_connect(popover, "hide",
+                     G_CALLBACK(wx_gtk_choice_popup_hidden), this);
 
     return popover;
 }
@@ -451,6 +498,9 @@ int wxChoice::GTKGetSelection() const
 {
     if ( !m_listSelection )
         return wxNOT_FOUND;
+
+    if ( m_popupShown )
+        return m_popupSelection;
 
     const guint sel = gtk_single_selection_get_selected(m_listSelection);
 
@@ -462,11 +512,42 @@ void wxChoice::GTKSetSelection(int n)
     if ( !m_listSelection )
         return;
 
+    GTKSetListSelection(n);
+
+    GTKUpdateSelectionDisplay();
+}
+
+void wxChoice::GTKSetListSelection(int n)
+{
+    m_popupSelection = n;
+
     gtk_single_selection_set_selected(
         m_listSelection,
         n == wxNOT_FOUND ? GTK_INVALID_LIST_POSITION : guint(n));
+}
 
-    GTKUpdateSelectionDisplay();
+void wxChoice::GTKOnPopupShown()
+{
+    m_popupSelection = GTKGetSelection();
+    m_popupShown = true;
+
+#if GTK_CHECK_VERSION(4,12,0)
+    if ( wx_gtk_choice_scroll_to_selected(m_listView, nullptr, nullptr)
+            == G_SOURCE_CONTINUE )
+    {
+        gtk_widget_add_tick_callback(m_listView,
+                                     wx_gtk_choice_scroll_to_selected,
+                                     nullptr, nullptr);
+    }
+#endif // GTK 4.12
+}
+
+void wxChoice::GTKOnPopupHidden()
+{
+    m_popupShown = false;
+
+    // If a row was activated, its selection is made after this.
+    GTKSetListSelection(m_popupSelection);
 }
 
 void wxChoice::GTKUpdateSelectionDisplay()
@@ -499,6 +580,10 @@ void wxChoice::GTKConnectSelectionKeys(GtkWidget* widget)
 
 bool wxChoice::GTKMoveSelection(unsigned int keyval)
 {
+    // The keys belong to the list while it is open.
+    if ( m_popupShown )
+        return false;
+
     const unsigned int count = GetCount();
     if ( !count )
         return false;
@@ -573,8 +658,7 @@ void wxChoice::GTKRestoreSelection(int sel)
 
     const bool lost = sel == wxNOT_FOUND;
 
-    gtk_single_selection_set_selected(
-        m_listSelection, lost ? GTK_INVALID_LIST_POSITION : guint(sel));
+    GTKSetListSelection(sel);
 
     // Deliberately not through GTKSetSelection(): the display is only touched
     // when the selection is gone. An index that merely shifted still shows the
