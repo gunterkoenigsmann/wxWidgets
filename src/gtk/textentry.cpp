@@ -1162,6 +1162,11 @@ void wxTextEntry::Paste()
         return;
     }
 
+    // Pasting is a user action, unlike the WriteText() used for it below, and
+    // so must not change a read-only control.
+    if ( !IsEditable() )
+        return;
+
 #if wxUSE_CLIPBOARD
     if ( !wxTheClipboard->Open() )
         return;

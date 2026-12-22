@@ -2146,3 +2146,35 @@ TEST_CASE("wxTextCtrl::AutoComplete", "[wxTextCtrl][autocomplete]")
 }
 
 #endif // wxUSE_UIACTIONSIMULATOR && __WXGTK4__
+
+#if wxUSE_CLIPBOARD && defined(__WXGTK4__)
+
+TEST_CASE("wxTextCtrl::PasteReadOnly", "[wxTextCtrl][clipboard]")
+{
+    long style = 0;
+    SECTION("Single line") { style = 0; }
+    SECTION("Multiline") { style = wxTE_MULTILINE; }
+
+    auto text = make_unique<wxTextCtrl>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                        "keep",
+                                        wxDefaultPosition, wxDefaultSize,
+                                        style);
+
+    {
+        wxClipboardLocker lock;
+        REQUIRE( !!lock );
+        REQUIRE( wxTheClipboard->SetData(new wxTextDataObject("CLIP")) );
+    }
+
+    // The control: pasting does work if the text can be changed.
+    text->SetInsertionPointEnd();
+    text->Paste();
+    CHECK( WaitFor("paste", [&]() { return text->GetValue() == "keepCLIP"; }) );
+
+    text->SetEditable(false);
+    text->Paste();
+    YieldForAWhile(200);
+    CHECK( text->GetValue() == "keepCLIP" );
+}
+
+#endif // wxUSE_CLIPBOARD && __WXGTK4__
