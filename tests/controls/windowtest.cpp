@@ -1195,6 +1195,62 @@ TEST_CASE_METHOD(WindowTestCase, "Window::TransientPopupClientSize",
 
     popup.Dismiss();
 }
+TEST_CASE_METHOD(WindowTestCase, "Window::PopupPosition", "[window][popup]")
+{
+    m_window->SetSize(300, 300);
+
+    long style = wxBORDER_NONE;
+    wxLayoutDirection dir = wxLayout_LeftToRight;
+    SECTION("No border") { }
+    SECTION("Border") { style = wxBORDER_SUNKEN; }
+    SECTION("RTL")
+    {
+        dir = wxLayout_RightToLeft;
+        style = wxBORDER_SUNKEN;
+    }
+
+    wxWindow* const parent =
+        new wxWindow(m_window, wxID_ANY, wxPoint(10, 10), wxSize(280, 280),
+                     style);
+    parent->SetLayoutDirection(dir);
+    YieldForAWhile();
+
+    // The left edge of a window is where its last pixel is in RTL.
+    const auto leftOf = [](wxWindow* win)
+    {
+        const int width = win->GetClientSize().x;
+        return win->GetLayoutDirection() == wxLayout_RightToLeft
+                ? win->ClientToScreen(wxPoint(width, 0))
+                : win->ClientToScreen(wxPoint(0, 0));
+    };
+
+    // A child has the same position whatever its own layout direction is.
+    CHECK( leftOf(parent).x - leftOf(m_window).x <= 12 );
+
+    wxPopupWindow popup(parent);
+    popup.SetSize(80, 60);
+
+    const wxPoint pos = m_window->ClientToScreen(wxPoint(60, 40));
+    popup.Move(pos);
+
+    // Known before it is shown...
+    CHECK( leftOf(&popup) == pos );
+
+    popup.Show();
+    REQUIRE( WaitFor("popup", [&]()
+        { return gtk_widget_get_mapped(popup.GetHandle()) != 0; }) );
+    YieldForAWhile();
+
+    // ... and the same as where it really is after it. The vertical position
+    // depends on the decorations of the theme and is not exact.
+    CHECK( leftOf(&popup).x == pos.x );
+    CHECK( std::abs(leftOf(&popup).y - pos.y) <= 2 );
+    CHECK( popup.ScreenToClient(popup.ClientToScreen(wxPoint(7, 9)))
+            == wxPoint(7, 9) );
+
+    popup.Hide();
+}
+
 #if wxUSE_UIACTIONSIMULATOR
 
 TEST_CASE_METHOD(WindowTestCase, "Window::WarpPointer", "[window][mouse]")

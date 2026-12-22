@@ -19,6 +19,7 @@
 #include "wx/gtk/private/wrapgtk.h"
 #include "wx/gtk/private/gtk3-compat.h"
 
+#include "wx/gtk/private/event.h"
 #include "wx/gtk/private/win_gtk.h"
 
 //-----------------------------------------------------------------------------
@@ -390,9 +391,16 @@ void wxPopupWindow::GTKUpdatePointingTo()
     if ( !parent )
         return;
 
-    // m_x/m_y are in screen coordinates, the pointing rectangle is in the
-    // parent's client coordinates.
-    const wxPoint pos = parent->ScreenToClient(wxPoint(m_x, m_y));
+    // m_x/m_y are in screen coordinates, the pointing rectangle is in those of
+    // the parent's widget. They start outside of the border, unlike the client
+    // ones, and always run rightwards.
+    wxPoint pos = parent->ScreenToClient(wxPoint(m_x, m_y));
+    if ( parent->GetLayoutDirection() == wxLayout_RightToLeft )
+        pos.x = parent->GetClientSize().x - pos.x;
+
+    const GtkBorder border = wxGTKImpl::wxGTKGetClientBorder(parent);
+    pos.x += border.left;
+    pos.y += border.top;
 
     // The popover centers itself horizontally on this rectangle and, with
     // GTK_POS_BOTTOM, puts its top edge at the rectangle's bottom. Making the
