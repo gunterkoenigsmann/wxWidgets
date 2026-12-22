@@ -1707,6 +1707,62 @@ TEST_CASE_METHOD(WindowTestCase, "Window::Refresh", "[window]")
     CHECK(isChild3Painted == true);
 }
 
+#ifdef __WXGTK4__
+
+TEST_CASE_METHOD(WindowTestCase, "Window::RefreshFromPaint", "[window]")
+{
+    wxWindow* const win = m_window;
+    win->SetSize(300, 200);
+
+    wxWindow* const child =
+        new wxWindow(win, wxID_ANY, wxPoint(10, 10), wxSize(50, 50));
+
+    int painted = 0;
+    int toRefresh = 0;
+    win->Bind(wxEVT_PAINT, [&](wxPaintEvent&)
+    {
+        wxPaintDC dc(win);
+        painted++;
+        if ( toRefresh )
+        {
+            toRefresh--;
+            win->Refresh();
+        }
+    });
+
+    bool refreshParent = false;
+    child->Bind(wxEVT_PAINT, [&](wxPaintEvent&)
+    {
+        wxPaintDC dc(child);
+        if ( refreshParent )
+        {
+            refreshParent = false;
+            win->Refresh();
+        }
+    });
+
+    YieldForAWhile(200);
+
+    // Each of these results in another paint event...
+    painted = 0;
+    toRefresh = 3;
+    win->Refresh();
+    CHECK( WaitFor("repaints", [&]() { return painted >= 4; }) );
+
+    // ... and nothing else does.
+    YieldForAWhile(200);
+    CHECK( painted == 4 );
+
+    // The same when it is a child that is being painted.
+    painted = 0;
+    refreshParent = true;
+    child->Refresh();
+    CHECK( WaitFor("child paint", [&]() { return !refreshParent; }) );
+    CHECK( WaitFor("parent repaint", [&]() { return painted >= 1; }) );
+}
+
+#endif // __WXGTK4__
+
 // Window::Refresh above only asks whether a paint event arrived. Code that
 // repaints just the damaged part -- the Life demo redraws exactly the cells
 // GetUpdateRegion() reports, and has to, since wxClientDC cannot draw outside
