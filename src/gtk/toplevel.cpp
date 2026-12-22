@@ -234,8 +234,10 @@ static bool wx_gtk_window_move(GtkWindow* window, int x, int y)
         // simply let go of at the end of the scope.
         wxGTKImpl::X11ErrorTrap trap(gdk_surface_get_display(surface));
 
+        const int scale =
+            wxGTKImpl::GetX11Scale(gdk_surface_get_display(surface));
         XMoveWindow(GDK_SURFACE_XDISPLAY(surface), GDK_SURFACE_XID(surface),
-                    x, y);
+                    x * scale, y * scale);
         return true;
     }
 #endif // GDK_WINDOWING_X11
@@ -1841,6 +1843,11 @@ bool wxTopLevelWindowGTK::GTKPollCompositorMove()
 
         if ( trap.Pop() == 0 && ok )
         {
+            const int scale =
+                wxGTKImpl::GetX11Scale(gdk_surface_get_display(surface));
+            rootX /= scale;
+            rootY /= scale;
+
             if ( m_x != rootX || m_y != rootY )
             {
                 m_lastPos = wxPoint(m_x, m_y);

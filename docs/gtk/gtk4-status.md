@@ -2688,10 +2688,10 @@ still find something to block.
 * **`gdk_window_get_origin()`.** GTK4 does not tell a client where its window
   is on screen, so `ClientToScreen()`/`ScreenToClient()` are toplevel relative.
   Same root cause as the positioning loss recorded for `toplevel.cpp`.
-* **`gdk_device_warp()`.** `WarpPointer()` is a no-op. This mostly formalises
-  reality: it already did nothing under GTK3 with the Wayland backend, which is
-  why the file carries a hand-rolled Wayland implementation -- itself built on
-  `GdkWindow` and so GTK3-only now.
+* **`gdk_device_warp()`.** `WarpPointer()` asks the X server directly with the
+  X11 backend and is a no-op with the others. It already did nothing under GTK3
+  with the Wayland backend, which is why the file carries a hand-rolled Wayland
+  implementation -- itself built on `GdkWindow` and so GTK3-only now.
 * **`gdk_window_raise()`/`lower()`.** There are no child windows to reorder and
   toplevel stacking belongs to the compositor. `Raise()` presents a toplevel;
   `Lower()` does nothing.

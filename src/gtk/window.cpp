@@ -766,6 +766,28 @@ bool wxGTKImpl::CanAskServerAbout(void* surface)
 #endif // GDK_WINDOWING_X11/!GDK_WINDOWING_X11
 }
 
+int wxGTKImpl::GetX11Scale(void* display)
+{
+    int scale = 1;
+
+#ifdef GDK_WINDOWING_X11
+    if ( display && IsX11(display) )
+    {
+        GListModel* const monitors =
+            gdk_display_get_monitors(static_cast<GdkDisplay*>(display));
+        if ( void* const monitor = g_list_model_get_item(monitors, 0) )
+        {
+            scale = gdk_monitor_get_scale_factor(GDK_MONITOR(monitor));
+            g_object_unref(monitor);
+        }
+    }
+#else // !GDK_WINDOWING_X11
+    wxUnusedVar(display);
+#endif // GDK_WINDOWING_X11/!GDK_WINDOWING_X11
+
+    return scale > 0 ? scale : 1;
+}
+
 wxGTKImpl::X11ErrorTrap::X11ErrorTrap(void* display)
     : m_display(display)
 {
@@ -4957,10 +4979,11 @@ wxGTKQueryPointerX11(GdkDisplay* display, int* x, int* y, GdkModifierType* mask)
         return false;
     }
 
+    const int scale = wxGTKImpl::GetX11Scale(display);
     if ( x )
-        *x = rootX;
+        *x = rootX / scale;
     if ( y )
-        *y = rootY;
+        *y = rootY / scale;
     if ( mask )
         *mask = GdkModifierType(stateRet);
 
@@ -7405,8 +7428,10 @@ static void wxGTKGetOriginInRoot(GtkWidget* widget, int* org_x, int* org_y)
 
         if ( trap.Pop() == 0 && ok )
         {
-            *org_x += rx;
-            *org_y += ry;
+            const int scale =
+                wxGTKImpl::GetX11Scale(gdk_surface_get_display(surface));
+            *org_x += rx / scale;
+            *org_y += ry / scale;
         }
     }
 #endif // GDK_WINDOWING_X11
@@ -8702,12 +8727,24 @@ void wxWindowGTK::WarpPointer( int x, int y )
 #endif // wxHAVE_WAYLAND_PROTOCOLS && !__WXGTK4__
 
 #ifdef __WXGTK4__
-    // gdk_device_warp() was removed and nothing replaces it: moving the
-    // pointer is not something a client may do under GTK4, and it already did
-    // nothing under GTK3 with the Wayland backend. wxWindow::WarpPointer() is
-    // therefore a no-op here.
+    // GTK4 has no equivalent of gdk_device_warp(), but the X server can still
+    // be asked to do it. With the other backends this does nothing.
+#ifdef GDK_WINDOWING_X11
+    GdkDisplay* const display = gtk_widget_get_display(m_widget);
+    if ( wxGTKImpl::IsX11(display) )
+    {
+        ClientToScreen(&x, &y);
+
+        const int scale = wxGTKImpl::GetX11Scale(display);
+        Display* const xdisplay = GDK_DISPLAY_XDISPLAY(display);
+        XWarpPointer(xdisplay, None, DefaultRootWindow(xdisplay),
+                     0, 0, 0, 0, x * scale, y * scale);
+        XFlush(xdisplay);
+    }
+#else
     wxUnusedVar(x);
     wxUnusedVar(y);
+#endif // GDK_WINDOWING_X11
 #else
     ClientToScreen(&x, &y);
     GdkDisplay* display = gtk_widget_get_display(m_widget);

@@ -27,6 +27,11 @@ namespace wxGTKImpl
     // the common case out of the trap below.
     WXDLLIMPEXP_CORE bool CanAskServerAbout(void* surface);
 
+    // The X server counts in device pixels, GTK and wx in logical ones. This
+    // is how many of the former there are to one of the latter: the same
+    // integer for the whole display, and 1 when not on X11.
+    WXDLLIMPEXP_CORE int GetX11Scale(void* display);
+
     // Traps X errors on a display for its lifetime, so that a request naming a
     // window that has since gone away returns an error instead of ending the
     // process. Wrap every request that names a surface in one of these.

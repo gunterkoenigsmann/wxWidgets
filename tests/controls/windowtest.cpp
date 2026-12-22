@@ -1192,6 +1192,26 @@ TEST_CASE_METHOD(WindowTestCase, "Window::TransientPopupClientSize",
 
     popup.Dismiss();
 }
+#if wxUSE_UIACTIONSIMULATOR
+
+TEST_CASE_METHOD(WindowTestCase, "Window::WarpPointer", "[window][mouse]")
+{
+    // Only possible with X11.
+    if ( !EnableUITests() || IsRunningUnderWayland() )
+        return;
+
+    m_window->SetSize(300, 200);
+    YieldForAWhile();
+
+    m_window->WarpPointer(20, 30);
+    CHECK( wxGetMousePosition() == m_window->ClientToScreen(wxPoint(20, 30)) );
+
+    m_window->WarpPointer(50, 60);
+    CHECK( wxGetMousePosition() == m_window->ClientToScreen(wxPoint(50, 60)) );
+}
+
+#endif // wxUSE_UIACTIONSIMULATOR
+
 #endif // __WXGTK4__
 
 #if wxUSE_TOOLTIPS
