@@ -694,6 +694,26 @@ bool wxNotebook::InsertPage( size_t position,
     return true;
 }
 
+#ifdef __WXGTK4__
+
+// Helper for HitTest(): check if the point, in the coordinates of the notebook
+// widget, lies inside the given descendant of it.
+//
+// The tab widgets are nested several levels deep and an allocation is relative
+// to the immediate parent, so it can't be compared with the point directly.
+static bool
+IsPointInsideTabWidget(const wxPoint& pt, GtkWidget* w, GtkWidget* notebook)
+{
+    graphene_rect_t bounds;
+    if ( !gtk_widget_compute_bounds(w, notebook, &bounds) )
+        return false;
+
+    const graphene_point_t point = { float(pt.x), float(pt.y) };
+    return graphene_rect_contains_point(&bounds, &point);
+}
+
+#else // !__WXGTK4__
+
 // helper for HitTest(): check if the point lies inside the given widget which
 // is the child of the notebook whose position and border size are passed as
 // parameters
@@ -710,12 +730,16 @@ IsPointInsideWidget(const wxPoint& pt, GtkWidget *w,
         (pt.y <= a.y - y + border + a.height);
 }
 
+#endif // __WXGTK4__/!__WXGTK4__
+
 int wxNotebook::HitTest(const wxPoint& pt, long *flags) const
 {
+#ifndef __WXGTK4__
     GtkAllocation a;
     gtk_widget_get_allocation(m_widget, &a);
     const int x = a.x;
     const int y = a.y;
+#endif // !__WXGTK4__
 
     const size_t count = GetPageCount();
 
@@ -728,23 +752,33 @@ int wxNotebook::HitTest(const wxPoint& pt, long *flags) const
             continue;
 
 #ifdef __WXGTK4__
-        // GtkContainer's border width became the widget's own margins, which
-        // are what the tab box is given in InsertPage().
-        const gint border = gtk_widget_get_margin_start(box);
+        // The tab is the parent of the box we put into it, and includes the
+        // padding the theme leaves around the box.
+        GtkWidget* const tab = gtk_widget_get_parent(box);
+        const auto isInside = [&](GtkWidget* w)
+        {
+            return IsPointInsideTabWidget(pt, w, m_widget);
+        };
+        const bool isInsideTab = tab && isInside(tab);
 #else
         const gint border = gtk_container_get_border_width(GTK_CONTAINER(box));
+        const auto isInside = [&](GtkWidget* w)
+        {
+            return IsPointInsideWidget(pt, w, x, y);
+        };
+        const bool isInsideTab = IsPointInsideWidget(pt, box, x, y, border);
 #endif
 
-        if ( IsPointInsideWidget(pt, box, x, y, border) )
+        if ( isInsideTab )
         {
             // ok, we're inside this tab -- now find out where, if needed
             if ( flags )
             {
-                if (pageData->m_image && IsPointInsideWidget(pt, pageData->m_image, x, y))
+                if (pageData->m_image && isInside(pageData->m_image))
                 {
                     *flags = wxBK_HITTEST_ONICON;
                 }
-                else if (IsPointInsideWidget(pt, pageData->m_label, x, y))
+                else if (isInside(pageData->m_label))
                 {
                     *flags = wxBK_HITTEST_ONLABEL;
                 }

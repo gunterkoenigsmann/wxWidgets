@@ -250,6 +250,29 @@ TEST_CASE_METHOD(RadioBoxTestCase, "RadioBox::SetStringBestSize", "[radiobox][be
     CHECK( m_radio->GetBestSize().x > sizeOld.x );
 }
 
+TEST_CASE("RadioBox::Mnemonics", "[radiobox]")
+{
+    wxArrayString choices;
+    choices.push_back("&One");
+    choices.push_back("T_wo");
+
+    auto radio = make_unique<wxRadioBox>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                         "Mnemonics",
+                                         wxDefaultPosition, wxDefaultSize,
+                                         choices);
+
+#ifdef __WXGTK4__
+    // Neither what marks the mnemonics in wx nor in GTK is part of the label.
+    CHECK( radio->GetString(0) == "One" );
+    CHECK( radio->FindString("One") == 0 );
+#endif // __WXGTK4__
+
+    CHECK( radio->GetString(1) == "T_wo" );
+
+    radio->SetString(0, "a_b");
+    CHECK( radio->GetString(0) == "a_b" );
+}
+
 TEST_CASE("RadioBox::NoItems", "[radiobox]")
 {
     auto radio = make_unique<wxRadioBox>(wxTheApp->GetTopWindow(), wxID_ANY,

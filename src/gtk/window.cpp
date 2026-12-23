@@ -766,6 +766,28 @@ bool wxGTKImpl::CanAskServerAbout(void* surface)
 #endif // GDK_WINDOWING_X11/!GDK_WINDOWING_X11
 }
 
+int wxGTKImpl::GetX11Scale(void* display)
+{
+    int scale = 1;
+
+#ifdef GDK_WINDOWING_X11
+    if ( display && IsX11(display) )
+    {
+        GListModel* const monitors =
+            gdk_display_get_monitors(static_cast<GdkDisplay*>(display));
+        if ( void* const monitor = g_list_model_get_item(monitors, 0) )
+        {
+            scale = gdk_monitor_get_scale_factor(GDK_MONITOR(monitor));
+            g_object_unref(monitor);
+        }
+    }
+#else // !GDK_WINDOWING_X11
+    wxUnusedVar(display);
+#endif // GDK_WINDOWING_X11/!GDK_WINDOWING_X11
+
+    return scale > 0 ? scale : 1;
+}
+
 wxGTKImpl::X11ErrorTrap::X11ErrorTrap(void* display)
     : m_display(display)
 {
@@ -1905,6 +1927,21 @@ static bool wxGTKKeyEventAlreadySeen(GtkEventController* controller)
     return false;
 }
 
+// The popover a control such as wxChoice opens is a child of its widget, but
+// the keys pressed while it has the focus are for the popover: Escape closes it
+// and must not close the dialog containing the control.
+static bool wxGTKIsKeyForPopover(GtkEventController* controller)
+{
+    GtkWidget* const widget = gtk_event_controller_get_widget(controller);
+    if ( !GTK_IS_MENU_BUTTON(widget) )
+        return false;
+
+    GtkPopover* const popover =
+        gtk_menu_button_get_popover(GTK_MENU_BUTTON(widget));
+
+    return popover && gtk_widget_get_visible(GTK_WIDGET(popover));
+}
+
 extern "C" {
 
 // GtkEventControllerKey::key-pressed(keyval, keycode, state) -> gboolean.
@@ -1919,6 +1956,9 @@ wx_gtk_key_pressed_callback(GtkEventControllerKey* controller,
         return FALSE;
 
     GtkEventController* const c = GTK_EVENT_CONTROLLER(controller);
+
+    if ( wxGTKIsKeyForPopover(c) )
+        return FALSE;
 
     if ( wxGTKKeyEventAlreadySeen(c) )
         return FALSE;
@@ -4148,6 +4188,48 @@ void FollowPressRedirect(wxWindowGTK*& win, GtkWidget* widget, int button,
     y = out.y;
 }
 
+// All motion belongs to the window which has captured the mouse, but GTK
+// delivers it to the widget that was pressed, which can be another one, and to
+// all of its parents.
+//
+// Makes the capture window, if any, the target of the event and translates the
+// coordinates to match. Returns false if this event was already sent there.
+bool RedirectMotionToCapture(wxWindowGTK*& win, GdkEvent* gdk_event,
+                             double& x, double& y)
+{
+    // A reference is held for the same reason as for gs_lastButtonEvent.
+    static GdkEvent* s_lastEvent = nullptr;
+
+    if ( !g_captureWindow )
+        return true;
+
+    if ( gdk_event )
+    {
+        if ( gdk_event == s_lastEvent )
+            return false;
+
+        if ( s_lastEvent )
+            gdk_event_unref(s_lastEvent);
+        s_lastEvent = gdk_event_ref(gdk_event);
+    }
+
+    if ( win == g_captureWindow )
+        return true;
+
+    const graphene_point_t in = GRAPHENE_POINT_INIT(float(x), float(y));
+    graphene_point_t out;
+    if ( gtk_widget_compute_point(win->GetConnectWidget(),
+                                  g_captureWindow->GetConnectWidget(),
+                                  &in, &out) )
+    {
+        win = g_captureWindow;
+        x = out.x;
+        y = out.y;
+    }
+
+    return true;
+}
+
 } // anonymous namespace
 
 extern "C" {
@@ -4320,6 +4402,9 @@ wx_gtk_motion_callback(GtkEventControllerMotion* controller,
                         gtk_event_controller_get_widget(
                             GTK_EVENT_CONTROLLER(controller)),
                         0, x, y);
+
+    if ( !RedirectMotionToCapture(win, gdk_event, x, y) )
+        return;
 
     wxGTKImpl::WindowMotionCallback(win, gdk_event, x, y);
 }
@@ -4957,10 +5042,11 @@ wxGTKQueryPointerX11(GdkDisplay* display, int* x, int* y, GdkModifierType* mask)
         return false;
     }
 
+    const int scale = wxGTKImpl::GetX11Scale(display);
     if ( x )
-        *x = rootX;
+        *x = rootX / scale;
     if ( y )
-        *y = rootY;
+        *y = rootY / scale;
     if ( mask )
         *mask = GdkModifierType(stateRet);
 
@@ -6783,10 +6869,15 @@ void wxWindowGTK::ConnectWidget( GtkWidget *widget )
         // "key_press_event" gave us: a look at the press before the widget's
         // own handling of it.
         //
+        // The same goes for the other native controls which have key bindings
+        // of their own, for navigation or for Space.
+        //
         // Only for these widgets, deliberately. Using the capture phase for
         // every window would let the top level's controller claim every key
         // event before it ever reached the focused control.
-        if ( GTK_IS_EDITABLE(focusWidget) || GTK_IS_TEXT_VIEW(focusWidget) )
+        if ( GTK_IS_EDITABLE(focusWidget) || GTK_IS_TEXT_VIEW(focusWidget) ||
+                GTK_IS_LIST_VIEW(focusWidget) || GTK_IS_RANGE(focusWidget) ||
+                    GTK_IS_MENU_BUTTON(focusWidget) )
         {
             gtk_event_controller_set_propagation_phase(keyController,
                                                        GTK_PHASE_CAPTURE);
@@ -7355,9 +7446,13 @@ void wxWindowGTK::DoGetPosition( int *x, int *y ) const
 // widget tree, doing explicitly what the per-window GdkWindow origins used to
 // do implicitly -- including every ancestor's offset, which the GTK3 code path
 // below never had to add by hand and so does not.
+//
+// A popover, which is what a wxPopupWindow is, has a surface of its own, and
+// the widget tree doesn't tell where that is, so this starts from the surface
+// the widget is on.
 static void wxGTKGetOriginInRoot(GtkWidget* widget, int* org_x, int* org_y)
 {
-    GtkRoot* const root = gtk_widget_get_root(widget);
+    GtkNative* const root = gtk_widget_get_native(widget);
     if ( !root )
         return;
 
@@ -7369,14 +7464,16 @@ static void wxGTKGetOriginInRoot(GtkWidget* widget, int* org_x, int* org_y)
         *org_y = int(out.y);
     }
 
-    // The root widget does not start at the surface's origin when the window
+    // This widget does not start at the surface's origin when the window
     // is drawn with client-side decorations: the shadow is part of the surface
     // and lies outside the widget tree.
     double sx = 0,
            sy = 0;
-    gtk_native_get_surface_transform(GTK_NATIVE(root), &sx, &sy);
+    gtk_native_get_surface_transform(root, &sx, &sy);
     *org_x += int(sx);
     *org_y += int(sy);
+
+    GdkSurface* surface = gtk_native_get_surface(root);
 
 #ifdef GDK_WINDOWING_X11
     // And finally the surface's own position, which turns all of the above
@@ -7385,8 +7482,7 @@ static void wxGTKGetOriginInRoot(GtkWidget* widget, int* org_x, int* org_y)
     // where their windows are -- but under X11 the server still knows, so ask
     // it directly rather than reporting toplevel-relative coordinates and
     // leaving them to disagree with wxTopLevelWindow::GetPosition().
-    GdkSurface* const surface = gtk_native_get_surface(GTK_NATIVE(root));
-
+    //
     // Naming a surface to the server is only safe behind both of these, see
     // wx/gtk/private/backend.h. Getting it wrong here killed test_gui halfway
     // through the suite once.
@@ -7405,11 +7501,22 @@ static void wxGTKGetOriginInRoot(GtkWidget* widget, int* org_x, int* org_y)
 
         if ( trap.Pop() == 0 && ok )
         {
-            *org_x += rx;
-            *org_y += ry;
+            const int scale =
+                wxGTKImpl::GetX11Scale(gdk_surface_get_display(surface));
+            *org_x += rx / scale;
+            *org_y += ry / scale;
         }
+        return;
     }
 #endif // GDK_WINDOWING_X11
+
+    // Elsewhere only the position of a popup relative to its parent is known.
+    while ( surface && GDK_IS_POPUP(surface) )
+    {
+        *org_x += gdk_popup_get_position_x(GDK_POPUP(surface));
+        *org_y += gdk_popup_get_position_y(GDK_POPUP(surface));
+        surface = gdk_popup_get_parent(GDK_POPUP(surface));
+    }
 }
 
 #endif // __WXGTK4__
@@ -7459,6 +7566,23 @@ void wxWindowGTK::DoClientToScreen( int *x, int *y ) const
         if (y) *y += oy + yy;
         if (x)
         {
+#ifdef __WXGTK4__
+            // The parent positions its children in its own direction, which
+            // may be the opposite of this window's.
+            const bool rtl = GetLayoutDirection() == wxLayout_RightToLeft;
+            const bool parentRTL =
+                m_parent->GetLayoutDirection() == wxLayout_RightToLeft;
+            if (rtl && !parentRTL)
+            {
+                *x = ox + xx + GetClientSize().x - *x;
+                return;
+            }
+            if (!rtl && parentRTL)
+            {
+                *x += ox - xx - GetClientSize().x;
+                return;
+            }
+#endif // __WXGTK4__
             if (GetLayoutDirection() != wxLayout_RightToLeft)
                 *x += ox + xx;
             else
@@ -7471,6 +7595,22 @@ void wxWindowGTK::DoClientToScreen( int *x, int *y ) const
         }
         return;
     }
+
+#ifdef __WXGTK4__
+    if (GTK_IS_POPOVER(m_widget) && !gtk_widget_get_mapped(m_widget))
+    {
+        // A popup window which is not shown has no surface to locate, but
+        // where it is going to be is known.
+        if (x)
+        {
+            *x = GetLayoutDirection() == wxLayout_RightToLeft
+                    ? m_x + GetClientSize().x - *x
+                    : m_x + *x;
+        }
+        if (y) *y += m_y;
+        return;
+    }
+#endif // __WXGTK4__
 
     if (source == nullptr)
     {
@@ -7527,15 +7667,24 @@ void wxWindowGTK::DoScreenToClient( int *x, int *y ) const
     wxCHECK_RET( (m_widget != nullptr), wxT("invalid window") );
 
 #ifdef __WXGTK4__
-    GdkSurface* const source = GTKGetMainWindow();
-#else
+    // Everything about the position of this window is in DoClientToScreen().
+    int org_x = 0;
+    int org_y = 0;
+    wxWindowGTK::DoClientToScreen(&org_x, &org_y);
+
+    if (x)
+    {
+        // In RTL the origin is the right edge of the client area.
+        if (GetLayoutDirection() == wxLayout_RightToLeft)
+            *x = org_x - *x;
+        else
+            *x -= org_x;
+    }
+    if (y) *y -= org_y;
+#else // !__WXGTK4__
     GdkWindow* const source = GTKGetMainWindow();
-#endif
 
     bool fromParent = !m_isGtkPositionValid || source == nullptr;
-#ifdef __WXGTK4__
-    fromParent = true;  // see DoClientToScreen()
-#endif // __WXGTK4__
 
     if (fromParent && !IsTopLevel() && m_parent)
     {
@@ -7575,22 +7724,6 @@ void wxWindowGTK::DoScreenToClient( int *x, int *y ) const
 
     int org_x = 0;
     int org_y = 0;
-#ifdef __WXGTK4__
-    // See wxGTKGetOriginInRoot() above: this is relative to the toplevel, and
-    // it already includes every ancestor's offset, so the allocation fixup the
-    // GTK3 branch does for windowless widgets is not wanted here.
-    wxUnusedVar(source);
-    wxGTKGetOriginInRoot(m_wxwindow ? m_wxwindow : m_widget, &org_x, &org_y);
-
-    if (m_wxwindow)
-    {
-        // The client area starts inside the border wxPizza draws itself.
-        GtkBorder border;
-        WX_PIZZA(m_wxwindow)->get_border(border);
-        org_x += border.left;
-        org_y += border.top;
-    }
-#else
     gdk_window_get_origin( source, &org_x, &org_y );
 
     if (!m_wxwindow)
@@ -7603,7 +7736,6 @@ void wxWindowGTK::DoScreenToClient( int *x, int *y ) const
             org_y += a.y;
         }
     }
-#endif
 
     if (x)
     {
@@ -7613,6 +7745,7 @@ void wxWindowGTK::DoScreenToClient( int *x, int *y ) const
             *x -= org_x;
     }
     if (y) *y -= org_y;
+#endif // __WXGTK4__/!__WXGTK4__
 }
 
 bool wxWindowGTK::Show( bool show )
@@ -8702,12 +8835,24 @@ void wxWindowGTK::WarpPointer( int x, int y )
 #endif // wxHAVE_WAYLAND_PROTOCOLS && !__WXGTK4__
 
 #ifdef __WXGTK4__
-    // gdk_device_warp() was removed and nothing replaces it: moving the
-    // pointer is not something a client may do under GTK4, and it already did
-    // nothing under GTK3 with the Wayland backend. wxWindow::WarpPointer() is
-    // therefore a no-op here.
+    // GTK4 has no equivalent of gdk_device_warp(), but the X server can still
+    // be asked to do it. With the other backends this does nothing.
+#ifdef GDK_WINDOWING_X11
+    GdkDisplay* const display = gtk_widget_get_display(m_widget);
+    if ( wxGTKImpl::IsX11(display) )
+    {
+        ClientToScreen(&x, &y);
+
+        const int scale = wxGTKImpl::GetX11Scale(display);
+        Display* const xdisplay = GDK_DISPLAY_XDISPLAY(display);
+        XWarpPointer(xdisplay, None, DefaultRootWindow(xdisplay),
+                     0, 0, 0, 0, x * scale, y * scale);
+        XFlush(xdisplay);
+    }
+#else
     wxUnusedVar(x);
     wxUnusedVar(y);
+#endif // GDK_WINDOWING_X11
 #else
     ClientToScreen(&x, &y);
     GdkDisplay* display = gtk_widget_get_display(m_widget);

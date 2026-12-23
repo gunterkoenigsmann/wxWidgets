@@ -27,6 +27,14 @@
 #include "asserthelper.h"
 #include "waitfor.h"
 
+#ifdef __WXGTK4__
+    #include "wx/bmpbuttn.h"
+    #include "wx/dcmemory.h"
+    #include "wx/tglbtn.h"
+
+    #include "wx/gtk/private/wrapgtk.h"
+#endif // __WXGTK4__
+
 class ButtonTestCase
 {
 public:
@@ -189,5 +197,144 @@ TEST_CASE_METHOD(ButtonTestCase, "Button::Bitmap", "[button]")
     CHECK_NOTHROW( m_button->SetBitmapPressed(wxNullBitmap) );
     CHECK( !m_button->GetBitmapPressed().IsOk() );
 }
+
+#ifdef __WXGTK4__
+
+namespace
+{
+
+// Return the label found inside this widget, null if there is none.
+GtkWidget* FindLabel(GtkWidget* widget)
+{
+    if ( GTK_IS_LABEL(widget) )
+        return widget;
+
+    for ( GtkWidget* child = gtk_widget_get_first_child(widget);
+          child;
+          child = gtk_widget_get_next_sibling(child) )
+    {
+        if ( GtkWidget* const label = FindLabel(child) )
+            return label;
+    }
+
+    return nullptr;
+}
+
+} // anonymous namespace
+
+TEST_CASE_METHOD(ButtonTestCase, "Button::BitmapKeepsMnemonic",
+                 "[button][gtk]")
+{
+    m_button->SetLabel("&Save");
+
+    const auto shown = [this]()
+    {
+        GtkWidget* const label = FindLabel(m_button->GetHandle());
+        return label ? wxString::FromUTF8(gtk_label_get_text(GTK_LABEL(label)))
+                     : wxString("no label");
+    };
+
+    CHECK( shown() == "Save" );
+
+    m_button->SetBitmap(wxArtProvider::GetBitmap(wxART_INFORMATION));
+    CHECK( shown() == "Save" );
+
+    m_button->SetBitmap(wxNullBitmap);
+    CHECK( shown() == "Save" );
+}
+
+#if wxUSE_UIACTIONSIMULATOR
+
+TEST_CASE("Button::StateBitmapsShown", "[button][gtk]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    const auto solid = [](const wxColour& colour)
+    {
+        wxBitmap bmp(24, 24);
+        wxMemoryDC dc(bmp);
+        dc.SetBackground(colour);
+        dc.Clear();
+        return bmp;
+    };
+
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+
+    std::unique_ptr<wxAnyButton> button;
+    bool isToggle = false;
+    SECTION("Button")
+    {
+        button.reset(new wxBitmapButton(parent, wxID_ANY, solid(*wxRED),
+                                        wxPoint(10, 10), wxSize(80, 60)));
+    }
+    SECTION("Toggle button")
+    {
+        button.reset(new wxBitmapToggleButton(parent, wxID_ANY, solid(*wxRED),
+                                              wxPoint(10, 10), wxSize(80, 60)));
+        isToggle = true;
+    }
+
+    button->SetBitmapPressed(solid(*wxGREEN));
+    button->SetBitmapCurrent(solid(*wxBLUE));
+
+    // The colour GTK draws in the middle of the button.
+    const auto shown = [&button]()
+    {
+        GtkWidget* const widget = button->GetHandle();
+        const int w = gtk_widget_get_width(widget);
+        const int h = gtk_widget_get_height(widget);
+
+        GdkPaintable* const paintable = gtk_widget_paintable_new(widget);
+        GtkSnapshot* const snapshot = gtk_snapshot_new();
+        gdk_paintable_snapshot(paintable, snapshot, w, h);
+        g_object_unref(paintable);
+
+        GskRenderNode* const node = gtk_snapshot_free_to_node(snapshot);
+        if ( !node )
+            return wxColour();
+
+        cairo_surface_t* const image =
+            cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+        cairo_t* const cr = cairo_create(image);
+        cairo_translate(cr, -w / 2, -h / 2);
+        gsk_render_node_draw(node, cr);
+        cairo_destroy(cr);
+        gsk_render_node_unref(node);
+
+        cairo_surface_flush(image);
+        const guint32 pixel = *reinterpret_cast<const guint32*>(
+            cairo_image_surface_get_data(image));
+        cairo_surface_destroy(image);
+
+        return wxColour((pixel >> 16) & 0xff,
+                        (pixel >> 8) & 0xff,
+                        pixel & 0xff);
+    };
+
+    wxUIActionSimulator sim;
+    sim.MouseMove(parent->ClientToScreen(wxPoint(200, 200)));
+    CHECK( WaitFor("normal bitmap", [&]() { return shown() == *wxRED; }) );
+
+    sim.MouseMove(button->ClientToScreen(wxPoint(40, 30)));
+    CHECK( WaitFor("current bitmap", [&]() { return shown() == *wxBLUE; }) );
+
+    sim.MouseDown();
+    CHECK( WaitFor("pressed bitmap", [&]() { return shown() == *wxGREEN; }) );
+
+    sim.MouseUp();
+    CHECK( WaitFor("released", [&]() { return shown() == *wxBLUE; }) );
+
+    // A button which is toggled on is still pressed.
+    sim.MouseMove(parent->ClientToScreen(wxPoint(200, 200)));
+    CHECK( WaitFor("mouse gone", [&]()
+        {
+            return shown() == (isToggle ? *wxGREEN : *wxRED);
+        }) );
+}
+
+#endif // wxUSE_UIACTIONSIMULATOR
+
+#endif // __WXGTK4__
 
 #endif //wxUSE_BUTTON

@@ -38,6 +38,7 @@
 
 #ifdef __WXGTK4__
     #include "wx/gtk/private/wrapgtk.h"
+    #include "wx/textcompleter.h"
 #endif // __WXGTK4__
 
 #include "textentrytest.h"
@@ -2145,4 +2146,147 @@ TEST_CASE("wxTextCtrl::AutoComplete", "[wxTextCtrl][autocomplete]")
     CHECK( text->HasFlag(wxTE_PROCESS_ENTER) );
 }
 
+namespace
+{
+
+// The completion popup is a child of the entry.
+bool IsCompletionShown(wxTextCtrl* text)
+{
+    for ( GtkWidget* child = gtk_widget_get_first_child(text->GetHandle());
+          child;
+          child = gtk_widget_get_next_sibling(child) )
+    {
+        if ( GTK_IS_POPOVER(child) )
+            return gtk_widget_get_visible(child) != 0;
+    }
+
+    return false;
+}
+
+class AlphaCompleter : public wxTextCompleterSimple
+{
+public:
+    virtual void GetCompletions(const wxString& prefix,
+                                wxArrayString& res) override
+    {
+        for ( const char* s : { "alpha", "alpine", "beta" } )
+        {
+            if ( wxString(s).StartsWith(prefix) )
+                res.push_back(s);
+        }
+    }
+};
+
+} // anonymous namespace
+
+TEST_CASE("wxTextCtrl::CompleterPopup", "[wxTextCtrl][autocomplete]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+    auto text = make_unique<wxTextCtrl>(parent, wxID_ANY, "",
+                                        wxDefaultPosition, wxDefaultSize,
+                                        wxTE_PROCESS_ENTER);
+    auto other = make_unique<wxTextCtrl>(parent, wxID_ANY, "",
+                                         wxPoint(0, 100));
+
+    // Do this only once it has the focus: noticing that it loses it later is
+    // more difficult then.
+    text->SetFocus();
+    YieldForAWhile();
+    REQUIRE( text->AutoComplete(new AlphaCompleter) );
+
+    wxUIActionSimulator sim;
+    sim.Char('a');
+    REQUIRE( WaitFor("popup", [&]()
+        { return IsCompletionShown(text.get()); }) );
+
+    SECTION("Accept")
+    {
+        sim.Char(WXK_DOWN);
+        YieldForAWhile();
+        sim.Char(WXK_RETURN);
+        YieldForAWhile(200);
+
+        CHECK( text->GetValue() == "alpha" );
+        CHECK( !IsCompletionShown(text.get()) );
+        CHECK( text->HasFlag(wxTE_PROCESS_ENTER) );
+    }
+
+    SECTION("Lose focus")
+    {
+        other->SetFocus();
+        YieldForAWhile(200);
+
+        CHECK( !IsCompletionShown(text.get()) );
+        CHECK( text->HasFlag(wxTE_PROCESS_ENTER) );
+    }
+
+    SECTION("Turn off")
+    {
+        // The keys must not be handled by the deleted completion data, which
+        // only an address sanitizer or valgrind is sure to notice.
+        REQUIRE( text->AutoComplete(static_cast<wxTextCompleter*>(nullptr)) );
+        sim.Char('l');
+        YieldForAWhile();
+
+        CHECK( text->GetValue() == "al" );
+        CHECK( text->HasFlag(wxTE_PROCESS_ENTER) );
+    }
+}
+
+TEST_CASE("wxTextCtrl::NoCompletionWithoutFocus", "[wxTextCtrl][autocomplete]")
+{
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+    auto text = make_unique<wxTextCtrl>(parent, wxID_ANY, "al");
+    auto other = make_unique<wxTextCtrl>(parent, wxID_ANY, "",
+                                         wxPoint(0, 100));
+    other->SetFocus();
+    YieldForAWhile();
+
+    wxArrayString completions;
+    completions.push_back("alpha");
+    completions.push_back("alpine");
+    REQUIRE( text->AutoComplete(completions) );
+    YieldForAWhile();
+    CHECK( !IsCompletionShown(text.get()) );
+
+    text->ChangeValue("alp");
+    YieldForAWhile();
+    CHECK( !IsCompletionShown(text.get()) );
+}
+
 #endif // wxUSE_UIACTIONSIMULATOR && __WXGTK4__
+
+#if wxUSE_CLIPBOARD && defined(__WXGTK4__)
+
+TEST_CASE("wxTextCtrl::PasteReadOnly", "[wxTextCtrl][clipboard]")
+{
+    long style = 0;
+    SECTION("Single line") { style = 0; }
+    SECTION("Multiline") { style = wxTE_MULTILINE; }
+
+    auto text = make_unique<wxTextCtrl>(wxTheApp->GetTopWindow(), wxID_ANY,
+                                        "keep",
+                                        wxDefaultPosition, wxDefaultSize,
+                                        style);
+
+    {
+        wxClipboardLocker lock;
+        REQUIRE( !!lock );
+        REQUIRE( wxTheClipboard->SetData(new wxTextDataObject("CLIP")) );
+    }
+
+    // The control: pasting does work if the text can be changed.
+    text->SetInsertionPointEnd();
+    text->Paste();
+    CHECK( WaitFor("paste", [&]() { return text->GetValue() == "keepCLIP"; }) );
+
+    text->SetEditable(false);
+    text->Paste();
+    YieldForAWhile(200);
+    CHECK( text->GetValue() == "keepCLIP" );
+}
+
+#endif // wxUSE_CLIPBOARD && __WXGTK4__

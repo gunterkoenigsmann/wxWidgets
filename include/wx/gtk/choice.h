@@ -118,8 +118,19 @@ protected:
     // wxChoice, and one of two children of it for a wxComboBox.
     GtkWidget* m_dropButton;
 
+    // True while the popover is on screen, and the selection to report then.
+    //
+    // The selection in the list follows the pointer and the arrow keys while
+    // the popover is open, but nothing is chosen until a row is activated, and
+    // closing the popover in any other way leaves the selection as it was.
+    bool m_popupShown;
+    int m_popupSelection;
+
     int GTKGetSelection() const;
     void GTKSetSelection(int n);
+
+    // Set the selection in the list, without updating the display.
+    void GTKSetListSelection(int n);
 
     // Show the current selection on the button.
     void GTKUpdateSelectionDisplay();
@@ -132,6 +143,10 @@ protected:
 public:
     // A row in the popover was chosen. Public because a C callback calls it.
     void GTKOnListActivated(unsigned int pos);
+
+    // The popover was shown or hidden, also called from C callbacks.
+    void GTKOnPopupShown();
+    void GTKOnPopupHidden();
 protected:
 
     // Called after the item model has changed, because GTK does not leave the

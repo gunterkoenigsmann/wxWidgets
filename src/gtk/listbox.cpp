@@ -198,6 +198,33 @@ static gboolean wxGTKListBoxHandleKey(wxListBox* listbox, guint keyval)
     return FALSE;
 }
 
+#if defined(__WXGTK4__) && wxUSE_CHECKLISTBOX
+// Toggle the check button of the row which has the focus, as clicking it does.
+// Returns false if there is no such row.
+static bool wxGTKListBoxToggleFocusedRow(wxListBox* listbox)
+{
+    GtkRoot* const root =
+        gtk_widget_get_root(GTK_WIDGET(listbox->m_listview));
+    GtkWidget* const row = root ? gtk_root_get_focus(root) : nullptr;
+    if ( !row || !gtk_widget_is_ancestor(row, GTK_WIDGET(listbox->m_listview)) )
+        return false;
+
+    // What the row shows is the box made by wx_listbox_item_setup().
+    GtkWidget* const box = gtk_widget_get_first_child(row);
+    void* const check =
+        box ? g_object_get_data(G_OBJECT(box), "wx-check") : nullptr;
+    if ( !check )
+        return false;
+
+    // This results in wx_listbox_check_toggled() being called.
+    gtk_check_button_set_active(
+        GTK_CHECK_BUTTON(check),
+        !gtk_check_button_get_active(GTK_CHECK_BUTTON(check)));
+
+    return true;
+}
+#endif // __WXGTK4__ && wxUSE_CHECKLISTBOX
+
 extern "C" {
 #ifdef __WXGTK4__
 // GTK4 has no key-press-event: keys arrive through a GtkEventControllerKey.
@@ -210,6 +237,25 @@ gtk_listbox_key_press_callback( GtkEventControllerKey* WXUNUSED(controller),
 {
     return wxGTKListBoxHandleKey(listbox, keyval);
 }
+
+#if wxUSE_CHECKLISTBOX
+static gboolean
+gtk_checklistbox_key_callback( GtkEventControllerKey* WXUNUSED(controller),
+                               guint keyval,
+                               guint WXUNUSED(keycode),
+                               GdkModifierType state,
+                               wxListBox *listbox )
+{
+    if ( keyval != GDK_KEY_space && keyval != GDK_KEY_KP_Space )
+        return FALSE;
+
+    // With modifiers, Space changes the selection.
+    if ( state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK) )
+        return FALSE;
+
+    return wxGTKListBoxToggleFocusedRow(listbox);
+}
+#endif // wxUSE_CHECKLISTBOX
 #else
 static gboolean
 gtk_listbox_key_press_callback( GtkWidget *WXUNUSED(widget),
@@ -586,6 +632,18 @@ bool wxListBox::Create( wxWindow *parent, wxWindowID id,
                           G_CALLBACK (gtk_listbox_key_press_callback), this);
         gtk_widget_add_controller(GTK_WIDGET(m_listview), key);
     }
+
+#if wxUSE_CHECKLISTBOX
+    if ( m_hasCheckBoxes )
+    {
+        GtkEventController* const key = gtk_event_controller_key_new();
+        // The rows have a key binding for Space, so this has to come first.
+        gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
+        g_signal_connect (key, "key-pressed",
+                          G_CALLBACK (gtk_checklistbox_key_callback), this);
+        gtk_widget_add_controller(GTK_WIDGET(m_listview), key);
+    }
+#endif // wxUSE_CHECKLISTBOX
 
     m_parent->DoAddChild( this );
 
@@ -1232,7 +1290,12 @@ void wxListBox::DoSetSelection( int n, bool select )
     else
         gtk_selection_model_unselect_item(m_selection, guint(n));
 
-    gtk_list_view_scroll_to(m_listview, guint(n), GTK_LIST_SCROLL_NONE, nullptr);
+    // Moving the list's own focus to the item makes the keyboard navigation
+    // start from it. This doesn't give the focus to the control.
+    gtk_list_view_scroll_to(m_listview, guint(n),
+                            select ? GTK_LIST_SCROLL_FOCUS
+                                   : GTK_LIST_SCROLL_NONE,
+                            nullptr);
 }
 
 void wxListBox::DoScrollToCell(int n, float WXUNUSED(alignY), float WXUNUSED(alignX))

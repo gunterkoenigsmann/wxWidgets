@@ -26,6 +26,7 @@
 #include "wx/translation.h"
 #include "wx/uiaction.h"
 
+#include "testableframe.h"
 #include "waitfor.h"
 
 #ifdef __WXGTK4__
@@ -246,6 +247,28 @@ TEST_CASE_METHOD(MenuTestCase, "Menu::FindInMenubar", "[menu]")
     CHECK( item );
     CHECK( menu );
 }
+
+#ifdef __WXGTK__
+
+// Only wxGTK also looks for the menu title among the submenus.
+TEST_CASE_METHOD(MenuTestCase, "Menu::FindInSecondSubMenu", "[menu]")
+{
+    wxMenu* const menu = new wxMenu;
+    wxMenu* const sub1 = new wxMenu("One");
+    wxMenu* const sub2 = new wxMenu("Two");
+    sub1->Append(MenuTestCase_First, "In one");
+    sub2->Append(MenuTestCase_First + 1, "In two");
+    menu->AppendSubMenu(sub1, "One");
+    menu->AppendSubMenu(sub2, "Two");
+
+    wxMenuBar* const bar = m_frame->GetMenuBar();
+    bar->Append(menu, "Outer");
+
+    CHECK( bar->FindMenuItem("One", "In one") == MenuTestCase_First );
+    CHECK( bar->FindMenuItem("Two", "In two") == MenuTestCase_First + 1 );
+}
+
+#endif // __WXGTK__
 
 TEST_CASE_METHOD(MenuTestCase, "Menu::FindInMenu", "[menu]")
 {
@@ -623,6 +646,115 @@ TEST_CASE_METHOD(MenuTestCase, "Menu::RadioItems", "[menu]")
     menu->Check(MenuTestCase_First + 4, true);
     CHECK( !menu->IsChecked(MenuTestCase_First + 5) );
 }
+
+#ifdef __WXGTK4__
+
+namespace
+{
+
+// Do what choosing the item with this position in its section (and there must
+// be only one of them) does, using the same action as the menu shown by GTK.
+// Returns false if the item is disabled or its action can't be found.
+bool ActivateMenuItemAction(wxFrame* frame, wxMenu* menu, int pos)
+{
+    GMenuModel* const section = g_menu_model_get_item_link(
+        G_MENU_MODEL(menu->GTKGetMenuModel()), 0, G_MENU_LINK_SECTION);
+    if ( !section )
+        return false;
+
+    char* action = nullptr;
+    g_menu_model_get_item_attribute(section, pos, "action", "s", &action);
+    GVariant* const target =
+        g_menu_model_get_item_attribute_value(section, pos, "target", nullptr);
+
+    const bool ok = action &&
+        gtk_widget_activate_action_variant(frame->GetHandle(), action, target);
+
+    if ( target )
+        g_variant_unref(target);
+    g_free(action);
+    g_object_unref(section);
+
+    return ok;
+}
+
+} // anonymous namespace
+
+TEST_CASE_METHOD(MenuTestCase, "Menu::DisableRadioItem", "[menu][gtk]")
+{
+    wxMenu* const menu = new wxMenu;
+    for ( int n = 0; n < 3; ++n )
+    {
+        menu->AppendRadioItem(MenuTestCase_First + n,
+                              wxString::Format("Radio %d", n));
+    }
+    m_frame->GetMenuBar()->Append(menu, "&Radio");
+
+    EventCounter chosen(m_frame, wxEVT_MENU);
+
+    // Only the item itself is affected.
+    menu->Enable(MenuTestCase_First + 1, false);
+    ActivateMenuItemAction(m_frame, menu, 1);
+    CHECK( chosen.GetCount() == 0 );
+    CHECK( menu->IsChecked(MenuTestCase_First) );
+
+    CHECK( ActivateMenuItemAction(m_frame, menu, 2) );
+    CHECK( chosen.GetCount() == 1 );
+    CHECK( menu->IsChecked(MenuTestCase_First + 2) );
+    CHECK( !menu->IsChecked(MenuTestCase_First) );
+
+    // Choosing the same item again changes nothing.
+    chosen.Clear();
+    ActivateMenuItemAction(m_frame, menu, 2);
+    CHECK( chosen.GetCount() == 0 );
+    CHECK( menu->IsChecked(MenuTestCase_First + 2) );
+}
+
+TEST_CASE_METHOD(MenuTestCase, "Menu::AppendSubMenuWhenAttached",
+                 "[menu][gtk]")
+{
+    wxMenu* const menu = new wxMenu;
+    menu->Append(MenuTestCase_First, "Item");
+    m_frame->GetMenuBar()->Append(menu, "&Dynamic");
+
+    // The menu is in use already when it gets the submenu.
+    wxMenu* const submenu = new wxMenu;
+    submenu->Append(MenuTestCase_First + 1, "Item in submenu");
+    wxMenuItem* const item = menu->AppendSubMenu(submenu, "Submenu");
+
+    EventCounter chosen(m_frame, wxEVT_MENU);
+    CHECK( ActivateMenuItemAction(m_frame, submenu, 0) );
+    CHECK( chosen.GetCount() == 1 );
+
+    // And it is not left behind when it is removed.
+    menu->Remove(item);
+    CHECK( !ActivateMenuItemAction(m_frame, submenu, 0) );
+    delete item;
+}
+
+TEST_CASE_METHOD(MenuTestCase, "Menu::PopupOutlivesWindow", "[menu][gtk]")
+{
+    wxWindow* const win = new wxWindow(m_frame, wxID_ANY);
+    m_frame->Show();
+    YieldForAWhile();
+
+    wxMenu menu;
+    menu.Append(wxID_ANY, "Item");
+
+    // This is what choosing "Close" from the menu of a window may do.
+    bool opened = false;
+    menu.Bind(wxEVT_MENU_OPEN, [&](wxMenuEvent&)
+    {
+        opened = true;
+        wxTheApp->CallAfter([win]() { win->Destroy(); });
+    });
+
+    // Returning at all, without any GTK errors, is what is tested here.
+    win->PopupMenu(&menu, wxPoint(5, 5));
+    CHECK( opened );
+}
+
+#endif // __WXGTK4__
 
 TEST_CASE_METHOD(MenuTestCase, "Menu::RemoveAdd", "[menu]")
 {

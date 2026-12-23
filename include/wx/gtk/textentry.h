@@ -148,6 +148,9 @@ private:
     // methods are called.
     wxTextAutoCompleteData *m_autoCompleteData = nullptr;
 
+    // Delete the object above if we have it.
+    void GTKDeleteAutoCompleteData();
+
     // It needs to call our GetEntry() method.
     friend class wxTextAutoCompleteData;
 

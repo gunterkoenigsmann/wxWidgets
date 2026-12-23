@@ -1907,6 +1907,9 @@ g_cclosure_user_marshal_VOID__OBJECT_OBJECT (GClosure     *closure,
 #endif
 
 #ifdef __WXGTK4__
+// Non-zero while the contents of any wxPizza are being drawn.
+static int gs_snapshotDepth = 0;
+
 // GTK4 replaced the "draw" signal with a snapshot vfunc building render nodes.
 // wx paints with cairo throughout, so rather than rewrite every wxDC operation
 // onto render nodes, take the cairo escape hatch: a cairo node hands back a
@@ -1931,6 +1934,8 @@ static void pizza_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
 
     const int w = gtk_widget_get_width(widget);
     const int h = gtk_widget_get_height(widget);
+
+    gs_snapshotDepth++;
 
     if ( win && w > 0 && h > 0 )
     {
@@ -1958,6 +1963,8 @@ static void pizza_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
 
         gtk_widget_snapshot_child(widget, child, snapshot);
     }
+
+    gs_snapshotDepth--;
 }
 #endif // __WXGTK4__
 
@@ -1993,6 +2000,13 @@ static void pizza_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
 // mismatch, caught by the vfuncs below, or drops what was kept, and all of
 // those repaint everything.
 
+static gboolean pizza_redraw_later(GtkWidget* widget, GdkFrameClock*, void*)
+{
+    gtk_widget_queue_draw(widget);
+
+    return G_SOURCE_REMOVE;
+}
+
 void wxPizza::invalidate(const GdkRectangle* rect)
 {
     GtkWidget* const widget = GTK_WIDGET(this);
@@ -2022,6 +2036,15 @@ void wxPizza::invalidate(const GdkRectangle* rect)
     else
     {
         m_damageAll = true;
+    }
+
+    if ( gs_snapshotDepth )
+    {
+        // GTK forgets about a request to redraw a widget it is drawing, or one
+        // it is drawing a child of, once it is done with it. Repeat it in the
+        // next frame for the damage recorded above not to be left waiting.
+        gtk_widget_add_tick_callback(widget, pizza_redraw_later,
+                                     nullptr, nullptr);
     }
 
     gtk_widget_queue_draw(widget);
@@ -2137,10 +2160,16 @@ void wxPizza::send_paint_events(wxWindow* win, cairo_t* cr,
 
 void wxPizza::paint(wxWindow* win, cairo_t* cr, int width, int height)
 {
+    // Only what has been invalidated until now is dealt with here: the paint
+    // event handlers may call Refresh(), and that is for the next frame.
+    cairo_region_t* const damage = m_damage;
+    const bool damageAll = m_damageAll;
+    m_damage = nullptr;
+    m_damageAll = false;
+
     if ( !m_retain )
     {
         send_paint_events(win, cr, width, height);
-        m_damageAll = false;
         return;
     }
 
@@ -2163,12 +2192,12 @@ void wxPizza::paint(wxWindow* win, cairo_t* cr, int width, int height)
 
     // No damage at all means GTK redraws the widget for a reason of its own,
     // which the retained frame cannot know about.
-    const bool partial = sizeMatches && m_damage && !m_damageAll;
+    const bool partial = sizeMatches && damage && !damageAll;
 
     cairo_t* const frame = cairo_create(m_retained);
     if ( partial )
     {
-        gdk_cairo_region(frame, m_damage);
+        gdk_cairo_region(frame, damage);
         cairo_clip(frame);
     }
 
@@ -2186,12 +2215,8 @@ void wxPizza::paint(wxWindow* win, cairo_t* cr, int width, int height)
     cairo_set_source_surface(cr, m_retained, 0, 0);
     cairo_paint(cr);
 
-    if ( m_damage )
-    {
-        cairo_region_destroy(m_damage);
-        m_damage = nullptr;
-    }
-    m_damageAll = false;
+    if ( damage )
+        cairo_region_destroy(damage);
 }
 
 // GTK redraws the widget for these, and what wx painted may depend on them, so

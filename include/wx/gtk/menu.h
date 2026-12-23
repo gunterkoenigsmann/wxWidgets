@@ -128,9 +128,9 @@ public:
     void GTKInstallActions(GtkWidget* widget);
     void GTKUninstallActions(GtkWidget* widget);
 
-    // Called when one of our radio group actions changed state, with the bare
-    // action name and the target value of the item which is now selected.
-    void GTKOnRadioSelected(const char* actionName, const wxString& target);
+    // Check this radio item of ours and uncheck the others of its group,
+    // without sending any events.
+    void GTKSelectRadioItem(wxMenuItem* selected);
 
     // Show this menu as a popup over the given window, blocking until it is
     // dismissed, as wxWindow::PopupMenu() is documented to do.
@@ -160,6 +160,10 @@ private:
     void GtkAppend(wxMenuItem* item, int pos = -1);
 
 #ifdef __WXGTK4__
+    // The widget the actions of the top level menu containing this one are
+    // installed on, null if it is in neither a menu bar nor popped up.
+    GtkWidget* GTKGetActionTarget() const;
+
     GMenu* m_menuModel;
     GSimpleActionGroup* m_actionGroup;
     wxString m_actionPrefix;

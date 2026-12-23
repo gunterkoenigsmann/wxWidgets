@@ -58,9 +58,12 @@
 
 #ifdef __WXGTK4__
     #include "wx/button.h"
+    #include "wx/choice.h"
+    #include "wx/listbox.h"
     #include "wx/popupwin.h"
     #include "wx/scrolbar.h"
     #include "wx/scrolwin.h"
+    #include "wx/slider.h"
     #include "wx/gtk/private/wrapgtk.h"
     #include "wx/gtk/private/win_gtk.h"
     #include "wx/private/access.h"
@@ -1192,6 +1195,239 @@ TEST_CASE_METHOD(WindowTestCase, "Window::TransientPopupClientSize",
 
     popup.Dismiss();
 }
+TEST_CASE_METHOD(WindowTestCase, "Window::PopupPosition", "[window][popup]")
+{
+    m_window->SetSize(300, 300);
+
+    long style = wxBORDER_NONE;
+    wxLayoutDirection dir = wxLayout_LeftToRight;
+    SECTION("No border") { }
+    SECTION("Border") { style = wxBORDER_SUNKEN; }
+    SECTION("RTL")
+    {
+        dir = wxLayout_RightToLeft;
+        style = wxBORDER_SUNKEN;
+    }
+
+    wxWindow* const parent =
+        new wxWindow(m_window, wxID_ANY, wxPoint(10, 10), wxSize(280, 280),
+                     style);
+    parent->SetLayoutDirection(dir);
+    YieldForAWhile();
+
+    // The left edge of a window is where its last pixel is in RTL.
+    const auto leftOf = [](wxWindow* win)
+    {
+        const int width = win->GetClientSize().x;
+        return win->GetLayoutDirection() == wxLayout_RightToLeft
+                ? win->ClientToScreen(wxPoint(width, 0))
+                : win->ClientToScreen(wxPoint(0, 0));
+    };
+
+    // A child has the same position whatever its own layout direction is.
+    CHECK( leftOf(parent).x - leftOf(m_window).x <= 12 );
+
+    wxPopupWindow popup(parent);
+    popup.SetSize(80, 60);
+
+    const wxPoint pos = m_window->ClientToScreen(wxPoint(60, 40));
+    popup.Move(pos);
+
+    // Known before it is shown...
+    CHECK( leftOf(&popup) == pos );
+
+    popup.Show();
+    REQUIRE( WaitFor("popup", [&]()
+        { return gtk_widget_get_mapped(popup.GetHandle()) != 0; }) );
+    YieldForAWhile();
+
+    // ... and the same as where it really is after it. The vertical position
+    // depends on the decorations of the theme and is not exact.
+    CHECK( leftOf(&popup).x == pos.x );
+    CHECK( std::abs(leftOf(&popup).y - pos.y) <= 2 );
+    CHECK( popup.ScreenToClient(popup.ClientToScreen(wxPoint(7, 9)))
+            == wxPoint(7, 9) );
+
+    popup.Hide();
+}
+
+#if wxUSE_UIACTIONSIMULATOR
+
+TEST_CASE_METHOD(WindowTestCase, "Window::WarpPointer", "[window][mouse]")
+{
+    // Only possible with X11.
+    if ( !EnableUITests() || IsRunningUnderWayland() )
+        return;
+
+    m_window->SetSize(300, 200);
+    YieldForAWhile();
+
+    m_window->WarpPointer(20, 30);
+    CHECK( wxGetMousePosition() == m_window->ClientToScreen(wxPoint(20, 30)) );
+
+    m_window->WarpPointer(50, 60);
+    CHECK( wxGetMousePosition() == m_window->ClientToScreen(wxPoint(50, 60)) );
+}
+
+TEST_CASE_METHOD(WindowTestCase, "Window::CaptureByAnotherWindow",
+                 "[window][mouse]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    m_window->SetSize(300, 200);
+    wxWindow* const pressed =
+        new wxWindow(m_window, wxID_ANY, wxPoint(10, 10), wxSize(50, 50));
+    wxWindow* const capturing =
+        new wxWindow(m_window, wxID_ANY, wxPoint(100, 10), wxSize(50, 50));
+
+    // As done by code starting to drag something in a window created for it.
+    pressed->Bind(wxEVT_LEFT_DOWN,
+                  [&](wxMouseEvent&) { capturing->CaptureMouse(); });
+    capturing->Bind(wxEVT_LEFT_UP,
+                    [&](wxMouseEvent&) { capturing->ReleaseMouse(); });
+
+    int motionPressed = 0;
+    pressed->Bind(wxEVT_MOTION, [&](wxMouseEvent&) { motionPressed++; });
+
+    int motionCapturing = 0;
+    wxPoint last;
+    capturing->Bind(wxEVT_MOTION, [&](wxMouseEvent& event)
+    {
+        motionCapturing++;
+        last = event.GetPosition();
+    });
+
+    YieldForAWhile();
+
+    wxUIActionSimulator sim;
+    sim.MouseMove(pressed->ClientToScreen(wxPoint(5, 5)));
+    YieldForAWhile();
+    sim.MouseDown();
+    REQUIRE( WaitFor("capture", [&]() { return capturing->HasCapture(); }) );
+
+    motionPressed = 0;
+    motionCapturing = 0;
+    sim.MouseMove(capturing->ClientToScreen(wxPoint(20, 25)));
+    CHECK( WaitFor("motion", [&]() { return motionCapturing > 0; }) );
+    YieldForAWhile();
+
+    CHECK( motionPressed == 0 );
+    CHECK( last == wxPoint(20, 25) );
+
+    sim.MouseUp();
+    CHECK( WaitFor("release", [&]() { return !capturing->HasCapture(); }) );
+}
+
+#endif // wxUSE_UIACTIONSIMULATOR
+
+#if wxUSE_UIACTIONSIMULATOR
+
+// The native controls use some of the keys themselves, but the program must
+// have the chance to handle them first.
+TEST_CASE("Window::NativeControlKeyEvents", "[window][keyboard]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+
+    wxArrayString items;
+    for ( int n = 0; n < 5; ++n )
+        items.push_back(wxString::Format("item %d", n));
+
+    const wxSize size(150, wxDefaultCoord);
+    std::unique_ptr<wxWindow> win;
+    SECTION("wxListBox")
+    {
+        win.reset(new wxListBox(parent, wxID_ANY, wxDefaultPosition,
+                                wxSize(150, 100), items));
+    }
+    SECTION("wxChoice")
+    {
+        win.reset(new wxChoice(parent, wxID_ANY, wxDefaultPosition,
+                               size, items));
+    }
+    SECTION("wxSlider")
+    {
+        win.reset(new wxSlider(parent, wxID_ANY, 5, 0, 10, wxDefaultPosition,
+                               size));
+    }
+    SECTION("wxSlider with labels")
+    {
+        win.reset(new wxSlider(parent, wxID_ANY, 5, 0, 10, wxDefaultPosition,
+                               size, wxSL_LABELS));
+    }
+
+    wxVector<int> keys;
+    win->Bind(wxEVT_KEY_DOWN, [&](wxKeyEvent& event)
+    {
+        keys.push_back(event.GetKeyCode());
+
+        // This one is handled here and must not do anything else.
+        if ( event.GetKeyCode() != WXK_SPACE )
+            event.Skip();
+    });
+
+    win->SetFocus();
+    YieldForAWhile();
+
+    wxUIActionSimulator sim;
+    const int expected[] = { WXK_DOWN, WXK_HOME, WXK_SPACE, 'B' };
+    for ( int key : expected )
+    {
+        sim.Char(key);
+        YieldForAWhile();
+    }
+
+    REQUIRE( keys.size() == WXSIZEOF(expected) );
+    for ( size_t n = 0; n < keys.size(); ++n )
+        CHECK( keys[n] == expected[n] );
+}
+
+TEST_CASE("Window::EscapeInChoicePopup", "[window][keyboard]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+    auto choice = make_unique<wxChoice>(parent, wxID_ANY);
+    choice->Append("one");
+    choice->Append("two");
+
+    // This is how a dialog finds out that it should be closed.
+    int escapes = 0;
+    choice->Bind(wxEVT_CHAR_HOOK, [&](wxKeyEvent& event)
+    {
+        if ( event.GetKeyCode() == WXK_ESCAPE )
+            escapes++;
+        event.Skip();
+    });
+
+    choice->SetFocus();
+    YieldForAWhile();
+
+    GtkWidget* const popover = GTK_WIDGET(
+        gtk_menu_button_get_popover(GTK_MENU_BUTTON(choice->GetHandle())));
+
+    wxUIActionSimulator sim;
+    sim.Char(WXK_SPACE);
+    REQUIRE( WaitFor("popup", [&]()
+        { return gtk_widget_get_mapped(popover) != 0; }, 1000) );
+
+    // This just closes the popup...
+    sim.Char(WXK_ESCAPE);
+    CHECK( WaitFor("popup closed", [&]()
+        { return !gtk_widget_get_mapped(popover); }, 1000) );
+    CHECK( escapes == 0 );
+
+    // ... and only this is for the program.
+    sim.Char(WXK_ESCAPE);
+    CHECK( WaitFor("escape", [&]() { return escapes == 1; }) );
+}
+
+#endif // wxUSE_UIACTIONSIMULATOR
+
 #endif // __WXGTK4__
 
 #if wxUSE_TOOLTIPS
@@ -1706,6 +1942,62 @@ TEST_CASE_METHOD(WindowTestCase, "Window::Refresh", "[window]")
     CHECK(isChild2Painted == true);
     CHECK(isChild3Painted == true);
 }
+
+#ifdef __WXGTK4__
+
+TEST_CASE_METHOD(WindowTestCase, "Window::RefreshFromPaint", "[window]")
+{
+    wxWindow* const win = m_window;
+    win->SetSize(300, 200);
+
+    wxWindow* const child =
+        new wxWindow(win, wxID_ANY, wxPoint(10, 10), wxSize(50, 50));
+
+    int painted = 0;
+    int toRefresh = 0;
+    win->Bind(wxEVT_PAINT, [&](wxPaintEvent&)
+    {
+        wxPaintDC dc(win);
+        painted++;
+        if ( toRefresh )
+        {
+            toRefresh--;
+            win->Refresh();
+        }
+    });
+
+    bool refreshParent = false;
+    child->Bind(wxEVT_PAINT, [&](wxPaintEvent&)
+    {
+        wxPaintDC dc(child);
+        if ( refreshParent )
+        {
+            refreshParent = false;
+            win->Refresh();
+        }
+    });
+
+    YieldForAWhile(200);
+
+    // Each of these results in another paint event...
+    painted = 0;
+    toRefresh = 3;
+    win->Refresh();
+    CHECK( WaitFor("repaints", [&]() { return painted >= 4; }) );
+
+    // ... and nothing else does.
+    YieldForAWhile(200);
+    CHECK( painted == 4 );
+
+    // The same when it is a child that is being painted.
+    painted = 0;
+    refreshParent = true;
+    child->Refresh();
+    CHECK( WaitFor("child paint", [&]() { return !refreshParent; }) );
+    CHECK( WaitFor("parent repaint", [&]() { return painted >= 1; }) );
+}
+
+#endif // __WXGTK4__
 
 // Window::Refresh above only asks whether a paint event arrived. Code that
 // repaints just the damaged part -- the Life demo redraws exactly the cells

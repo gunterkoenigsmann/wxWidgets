@@ -583,9 +583,25 @@ wxString wxRadioBox::GetString(unsigned int n) const
 
 #ifdef __WXGTK4__
     // GtkCheckButton owns its label internally under GTK4, so it is read and
-    // written through the button rather than through a child GtkLabel.
-    return wxString::FromUTF8Unchecked(
-                gtk_check_button_get_label(m_buttonsInfo[n].button) );
+    // written through the button rather than through a child GtkLabel. Unlike
+    // gtk_label_get_text(), this returns the label with its mnemonic marker.
+    wxGtkRadioButton* const button = m_buttonsInfo[n].button;
+    const wxString label =
+        wxString::FromUTF8Unchecked( gtk_check_button_get_label(button) );
+    if ( !gtk_check_button_get_use_underline(button) )
+        return label;
+
+    // A single underscore marks the mnemonic, a doubled one is a real one.
+    wxString text;
+    for ( wxString::const_iterator pc = label.begin(); pc != label.end(); ++pc )
+    {
+        if ( *pc == wxS('_') && ++pc == label.end() )
+            break;
+
+        text += *pc;
+    }
+
+    return text;
 #else
     GtkLabel* label = GTK_LABEL(gtk_bin_get_child(GTK_BIN(m_buttonsInfo[n].button)));
 
@@ -607,6 +623,9 @@ void wxRadioBox::SetString(unsigned int n, const wxString& label)
     wxCHECK_RET( n < m_buttonsInfo.size(), wxT("radiobox wrong index") );
 
 #ifdef __WXGTK4__
+    // The label is taken literally, even if the button was created with a
+    // mnemonic in it.
+    gtk_check_button_set_use_underline( m_buttonsInfo[n].button, FALSE );
     gtk_check_button_set_label( m_buttonsInfo[n].button, label.utf8_str() );
 #else
     GtkLabel* g_label = GTK_LABEL(gtk_bin_get_child(GTK_BIN(m_buttonsInfo[n].button)));

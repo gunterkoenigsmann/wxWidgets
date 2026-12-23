@@ -1314,7 +1314,14 @@ void wxToolBar::SetToolShortHelp( int id, const wxString& helpString )
         if (tool->m_item)
         {
 #ifdef __WXGTK4__
-            gtk_widget_set_tooltip_text(tool->m_item, helpString.utf8_str());
+            // As when the tool is created: a dropdown tool shows it only for
+            // its button, and not for the arrow next to it.
+            if ( !HasFlag(wxTB_NO_TOOLTIPS) )
+            {
+                gtk_widget_set_tooltip_text(
+                    tool->m_button ? tool->m_button : tool->m_item,
+                    helpString.utf8_str());
+            }
 #else
 #if GTK_CHECK_VERSION(2, 12, 0)
             if (wx_is_at_least_gtk2(12))
@@ -1355,6 +1362,10 @@ void wxToolBar::SetToolDisabledBitmap( int id, const wxBitmapBundle& bitmap )
         wxCHECK_RET( tool->IsButton(), wxT("Can only set bitmap on button tools."));
 
         tool->SetDisabledBitmap(bitmap);
+#ifdef __WXGTK4__
+        // The bitmap to show is chosen when it is set.
+        tool->SetImage();
+#endif
     }
 }
 

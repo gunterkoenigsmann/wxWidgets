@@ -31,6 +31,9 @@
 #include "wx/modalhook.h"
 #include "wx/stockitem.h"
 
+#include "wx/vector.h"
+#include "wx/weakref.h"
+
 #include "wx/gtk/private.h"
 #ifdef __WXGTK4__
     #include "wx/gtk/private/event.h"
@@ -160,6 +163,9 @@ unsigned int gs_actionSerial = 0;
 // itself, see the design document.
 const char* const wxGTK_DISABLED_ACTION = "disabled";
 
+// Target of all radio items, and the state of the action of a checked one.
+const char* const wxGTK_RADIO_TARGET = "on";
+
 // Build a GIcon for a menu item bitmap. GMenuItem only accepts a GIcon, which
 // looks at first like it rules out arbitrary bitmaps, but GdkTexture does
 // implement GIcon, so it doesn't.
@@ -264,18 +270,18 @@ static void wx_menu_check_state(GSimpleAction* action,
     ActivateMenuItem(item, checked);
 }
 
-// "change-state" of the action shared by a whole radio group
-static void wx_menu_radio_state(GSimpleAction* action,
-                                GVariant* value,
-                                gpointer user_data)
+// "change-state" of the action of a radio menu item, emitted when it is chosen
+static void wx_menu_radio_state(GSimpleAction*, GVariant*, gpointer user_data)
 {
-    wxMenu* const menu = static_cast<wxMenu*>(user_data);
+    wxMenuItem* const item = static_cast<wxMenuItem*>(user_data);
 
-    g_simple_action_set_state(action, value);
+    // Choosing the item which is already checked changes nothing.
+    if ( item->IsChecked() )
+        return;
 
-    menu->GTKOnRadioSelected(g_action_get_name(G_ACTION(action)),
-                             wxString::FromUTF8(g_variant_get_string(value,
-                                                                     nullptr)));
+    item->GetMenu()->GTKSelectRadioItem(item);
+
+    ActivateMenuItem(item, 1);
 }
 
 // "show" of the popover used for a popup menu
@@ -296,6 +302,13 @@ static void wx_menu_popover_closed(GtkPopover*, gpointer user_data)
 
     if ( g_main_loop_is_running(data->loop) )
         g_main_loop_quit(data->loop);
+}
+
+// "unmap" of the same popover, which is all that happens to it when the window
+// it is shown over is destroyed
+static void wx_menu_popover_unmap(GtkWidget*, gpointer user_data)
+{
+    wx_menu_popover_closed(nullptr, user_data);
 }
 
 // "show" and "hide" of the popover a menu bar opens for one of its menus. The
@@ -889,7 +902,12 @@ static int FindMenuItemRecursive( const wxMenu *menu, const wxString &menuString
     for (auto* item: menu->GetMenuItems())
     {
         if (item->IsSubMenu())
-            return FindMenuItemRecursive(item->GetSubMenu(), menuString, itemString);
+        {
+            const int res = FindMenuItemRecursive(item->GetSubMenu(),
+                                                  menuString, itemString);
+            if (res != wxNOT_FOUND)
+                return res;
+        }
     }
 
     return wxNOT_FOUND;
@@ -1255,23 +1273,7 @@ void wxMenuItem::Check( bool check )
                 // result in a wx event being sent from here.
                 if ( GetKind() == wxITEM_RADIO )
                 {
-                    g_simple_action_set_state(
-                        action, g_variant_new_string(m_radioTarget.utf8_str()));
-
-                    // The rest of the group is implicitly unchecked now as far
-                    // as GTK is concerned, so keep our own flags in sync.
-                    if ( m_parentMenu )
-                    {
-                        for ( auto* sibling : m_parentMenu->GetMenuItems() )
-                        {
-                            if ( sibling != this &&
-                                 sibling->GetKind() == wxITEM_RADIO &&
-                                 sibling->m_actionName == m_actionName )
-                            {
-                                sibling->wxMenuItemBase::Check(false);
-                            }
-                        }
-                    }
+                    m_parentMenu->GTKSelectRadioItem(this);
                 }
                 else
                 {
@@ -1292,9 +1294,6 @@ void wxMenuItem::Enable( bool enable )
 
     if ( GSimpleAction* const action = FindItemAction(this) )
     {
-        // Note that disabling a radio item disables its whole group: GTK4
-        // radio items in a group share a single action and it is the action
-        // which carries the enabled state.
         g_simple_action_set_enabled(action, enable);
     }
     else if ( m_parentMenu && IsSubMenu() )
@@ -1606,11 +1605,8 @@ void wxMenu::GTKRebuildModel()
     // separators between them.
     GMenu* section = g_menu_new();
 
-    // wx puts consecutive radio items into the same group and GTK4 needs a
-    // single stateful action shared by the whole group, with each member
-    // identified by its own target value.
-    wxString radioAction;
-    int radioIndex = 0;
+    // Consecutive radio items form a group, and one of them is always checked.
+    wxMenuItem* radioSelected = nullptr;
 
     for ( wxMenuItemList::compatibility_iterator node = m_items.GetFirst();
           node;
@@ -1618,10 +1614,8 @@ void wxMenu::GTKRebuildModel()
     {
         wxMenuItem* const item = node->GetData();
 
-        bool isFirstInRadioGroup = false;
-
         if ( item->GetKind() != wxITEM_RADIO )
-            radioAction.clear();
+            radioSelected = nullptr;
 
         if ( item->IsSeparator() )
         {
@@ -1681,25 +1675,27 @@ void wxMenu::GTKRebuildModel()
                     break;
 
                 case wxITEM_RADIO:
-                    if ( radioAction.empty() )
+                    // GTK4 draws an item as a radio one if it has a target and
+                    // its action a state, and as checked if they are equal.
+                    //
+                    // A whole group could share an action, with a target for
+                    // each item, but then disabling one item would disable
+                    // them all: it is the action which is enabled or not. So
+                    // each item has its own, and GTKSelectRadioItem() keeps
+                    // the states of a group consistent.
+                    actionName = wxString::Format("r%u", gs_actionSerial++);
+                    target = wxGTK_RADIO_TARGET;
                     {
-                        radioAction = wxString::Format("r%u", gs_actionSerial++);
-                        radioIndex = 0;
-
                         GSimpleAction* const action =
                             g_simple_action_new_stateful(
-                                radioAction.utf8_str(), G_VARIANT_TYPE_STRING,
+                                actionName.utf8_str(), G_VARIANT_TYPE_STRING,
                                 g_variant_new_string(""));
                         g_signal_connect(action, "change-state",
-                                         G_CALLBACK(wx_menu_radio_state), this);
+                                         G_CALLBACK(wx_menu_radio_state), item);
                         g_action_map_add_action(G_ACTION_MAP(m_actionGroup),
                                                 G_ACTION(action));
                         g_object_unref(action);
                     }
-
-                    actionName = radioAction;
-                    isFirstInRadioGroup = radioIndex == 0;
-                    target = wxString::Format("%d", radioIndex++);
                     break;
 
                 default:
@@ -1726,14 +1722,22 @@ void wxMenu::GTKRebuildModel()
             GSimpleAction* const action = FindItemAction(item);
 
             // The first item of a radio group is checked by default, as
-            // GTK3's GtkRadioMenuItem made it and as wx documents. Nothing
-            // does that for a GAction: a group is just a stateful action whose
-            // state happens to match one member's target, and it starts out
-            // matching none of them. Items are visited in order, so a member
-            // which really is checked simply overwrites this below.
+            // GTK3's GtkRadioMenuItem made it and as wx documents. Items are
+            // visited in order, so a member which really is checked simply
+            // takes over from it.
             if ( item->GetKind() == wxITEM_RADIO &&
-                    (isFirstInRadioGroup || item->wxMenuItemBase::IsChecked()) )
+                    (!radioSelected || item->wxMenuItemBase::IsChecked()) )
             {
+                if ( radioSelected )
+                {
+                    radioSelected->wxMenuItemBase::Check(false);
+                    g_simple_action_set_state(FindItemAction(radioSelected),
+                                              g_variant_new_string(""));
+                }
+
+                radioSelected = item;
+
+                item->wxMenuItemBase::Check(true);
                 g_simple_action_set_state(
                     action, g_variant_new_string(target.utf8_str()));
             }
@@ -1806,27 +1810,56 @@ void wxMenu::GTKUninstallActions(GtkWidget* widget)
     }
 }
 
-void wxMenu::GTKOnRadioSelected(const char* actionName, const wxString& target)
+GtkWidget* wxMenu::GTKGetActionTarget() const
 {
-    // GTK only tells us which item of the group is selected now, so update the
-    // state of the whole group before sending the event for the new selection.
-    const wxString name = wxString::FromUTF8(actionName);
+    const wxMenu* top = this;
+    while ( top->GetParent() )
+        top = top->GetParent();
 
-    wxMenuItem* selected = nullptr;
+    if ( top->m_popover )
+        return gtk_widget_get_parent(top->m_popover);
+
+    const wxMenuBar* const menubar = top->GetMenuBar();
+
+    return menubar ? GetActionTarget(menubar->GetFrame()) : nullptr;
+}
+
+void wxMenu::GTKSelectRadioItem(wxMenuItem* selected)
+{
+    // The group is the run of consecutive radio items the item is in.
+    wxVector<wxMenuItem*> group;
+    bool found = false;
     for ( auto* item : m_items )
     {
-        if ( item->GetKind() != wxITEM_RADIO ||
-                item->GTKGetActionName() != name )
-            continue;
-
-        const bool isThisOne = item->GTKGetRadioTarget() == target;
-        item->wxMenuItemBase::Check(isThisOne);
-        if ( isThisOne )
-            selected = item;
+        if ( item->GetKind() == wxITEM_RADIO )
+        {
+            group.push_back(item);
+            if ( item == selected )
+                found = true;
+        }
+        else if ( found )
+        {
+            break;
+        }
+        else
+        {
+            group.clear();
+        }
     }
 
-    if ( selected )
-        ActivateMenuItem(selected, 1);
+    wxCHECK_RET( found, wxT("radio item not in this menu") );
+
+    for ( auto* item : group )
+    {
+        const bool checked = item == selected;
+
+        item->wxMenuItemBase::Check(checked);
+
+        // This doesn't emit "change-state".
+        g_simple_action_set_state(
+            FindItemAction(item),
+            g_variant_new_string(checked ? wxGTK_RADIO_TARGET : ""));
+    }
 }
 
 bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
@@ -1835,6 +1868,10 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
 
     GtkWidget* const parent = win->m_wxwindow ? win->m_wxwindow : win->m_widget;
     wxCHECK_MSG( parent, false, wxT("invalid window") );
+
+    // A handler of the events sent below may destroy the window.
+    const wxWeakRef<wxWindow> winAlive(win);
+    g_object_ref(parent);
 
     SetupBitmaps(win);
     GTKInstallActions(parent);
@@ -1890,6 +1927,11 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
                      G_CALLBACK(wx_menu_popover_show), &data);
     g_signal_connect(m_popover, "closed",
                      G_CALLBACK(wx_menu_popover_closed), &data);
+    g_signal_connect(m_popover, "unmap",
+                     G_CALLBACK(wx_menu_popover_unmap), &data);
+
+    GtkWidget* const popover = m_popover;
+    g_object_ref(popover);
 
     gtk_popover_popup(GTK_POPOVER(m_popover));
 
@@ -1902,17 +1944,22 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
     m_popupLoop = nullptr;
     g_main_loop_unref(data.loop);
 
-    if ( m_popover )
+    g_signal_handlers_disconnect_by_data(popover, &data);
+    if ( gtk_widget_get_parent(popover) )
+        gtk_widget_unparent(popover);
+    g_object_unref(popover);
+    m_popover = nullptr;
+
+    // The invoking window is where the event goes, so without it there is
+    // nobody left to tell.
+    if ( winAlive )
     {
-        g_signal_handlers_disconnect_by_data(m_popover, &data);
-        gtk_widget_unparent(m_popover);
-        m_popover = nullptr;
+        wxMenuEvent event(wxEVT_MENU_CLOSE, -1, this);
+        DoCommonMenuCallbackCode(this, event);
     }
 
-    wxMenuEvent event(wxEVT_MENU_CLOSE, -1, this);
-    DoCommonMenuCallbackCode(this, event);
-
     GTKUninstallActions(parent);
+    g_object_unref(parent);
 
     return true;
 }
@@ -2065,12 +2112,19 @@ void wxMenu::SetTitle(const wxString& title)
 
 void wxMenu::GtkAppend(wxMenuItem* mitem, int pos)
 {
-    // Neither is used: the model is regenerated from the item list, which the
-    // base class has already updated for us.
-    wxUnusedVar(mitem);
+    // Not used: the model is regenerated from the item list, which the base
+    // class has already updated for us.
     wxUnusedVar(pos);
 
     GTKRebuildModel();
+
+    // If this menu is in use already, the actions of the new submenu have to
+    // be made available where those of this one are.
+    if ( wxMenu* const submenu = mitem->GetSubMenu() )
+    {
+        if ( GtkWidget* const target = GTKGetActionTarget() )
+            submenu->GTKInstallActions(target);
+    }
 }
 
 #else // !__WXGTK4__
@@ -2230,8 +2284,13 @@ wxMenuItem* wxMenu::DoInsert(size_t pos, wxMenuItem *item)
 
 wxMenuItem *wxMenu::DoRemove(wxMenuItem *item)
 {
+    GtkWidget* const target = GTKGetActionTarget();
+
     if ( !wxMenuBase::DoRemove(item) )
         return nullptr;
+
+    if ( target && item->IsSubMenu() )
+        item->GetSubMenu()->GTKUninstallActions(target);
 
     // The item's action is dropped by the rebuild below, so make sure the item
     // doesn't keep referring to it.
