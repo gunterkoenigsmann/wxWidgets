@@ -27,10 +27,6 @@
 #include "testableframe.h"
 #include "testpaint.h"
 
-#ifdef __WXGTK3__
-    #include "wx/gtk/private/backend.h"
-#endif
-
 // ----------------------------------------------------------------------------
 // helpers
 // ----------------------------------------------------------------------------
@@ -189,6 +185,9 @@ TEST_CASE("wxRendererNative::LeavesNoWidgetBehind", "[renderer]")
     wxWindow* const parent = wxTheApp->GetTopWindow();
     REQUIRE( parent );
 
+    if ( !EnableUITests() )
+        return;
+
     std::unique_ptr<DrawingPanel> panel(new DrawingPanel(parent));
     panel->Show();
     wxYield();
@@ -223,13 +222,6 @@ TEST_CASE("wxRendererNative::LeavesNoWidgetBehind", "[renderer]")
 // because nothing else looks at what was drawn. See testpaint.h.
 TEST_CASE("wxRendererNative::EveryControlDraws", "[renderer]")
 {
-    // The check reads the pixels back from the screen, which is not something
-    // a client may do under Wayland -- see tests/graphics/screendc.cpp.
-#ifdef __WXGTK3__
-    if ( wxGTKImpl::IsWayland(nullptr) )
-        return;
-#endif
-
     if ( !wxTestCanReadScreen() )
     {
         WARN("Skipping: wxScreenDC cannot read the screen on this platform.");
