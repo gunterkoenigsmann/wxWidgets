@@ -856,9 +856,8 @@ TEST_CASE_METHOD(MultiColumnsDataViewCtrlTestCase,
 
 // The tests above all ask the control about its model. None of them asks
 // whether anything was ever laid out, so all of them would still pass against
-// a control that shows an empty box -- which is exactly the shape of bug that
-// reached a release in #187, where a renderer drew zero pixels and both the
-// suite and CI stayed green.
+// a control that shows an empty box, such as one whose renderer draws zero
+// pixels.
 //
 // HitTest() is the cheapest thing that cannot pass on an empty control: it
 // answers from where the rows actually are, so agreeing with GetItemRect()

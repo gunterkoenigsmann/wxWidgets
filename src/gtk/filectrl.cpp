@@ -9,10 +9,9 @@
 
 #include "wx/wxprec.h"
 
-// Nothing here under GTK4 any more. wxFileCtrl has been the generic one since
-// #213, and with wxFileDialog generic too there is nobody left to wrap a
-// GtkFileChooser for -- which is the deprecated interface this whole file is
-// about.
+// Nothing here under GTK4. wxFileCtrl is the generic one there, and with
+// wxFileDialog generic too there is nobody left to wrap a GtkFileChooser for
+// -- which is the deprecated interface this whole file is about.
 #if wxUSE_FILECTRL && !defined(__WXUNIVERSAL__) && !defined(__WXGTK4__)
 
 #include "wx/filectrl.h"

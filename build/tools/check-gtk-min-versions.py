@@ -8,8 +8,8 @@ for everyone else -- and the breakage is not a build error but a link-time or
 run-time failure on an old GTK, which is exactly the kind that reaches a user
 before it reaches a maintainer.
 
-That is issue #194. This check is the automatic part of the answer: the numbers
-stay written where each build system needs them, and drift is caught here.
+This check is the automatic part of the answer: the numbers stay written where
+each build system needs them, and drift is caught here.
 
 Three things are compared:
 
@@ -181,7 +181,7 @@ def main():
         for p in problems:
             print("  %s" % p)
         print()
-        print("Both have to be updated together. See issue #194.")
+        print("Both have to be updated together.")
         return 1
 
     print("Minimum GTK versions agree between configure.ac and CMake:")

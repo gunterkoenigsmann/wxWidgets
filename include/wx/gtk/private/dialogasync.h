@@ -24,8 +24,7 @@
 // event loop until the callback calls Finish().
 //
 // That the callback still reaches a loop started *after* the asynchronous call
-// was made is not obvious and is not assumed: it is measured in
-// docs/gtk/probes/gtk4-dialog-controller-async.c.
+// was made is not obvious and is not assumed: it was measured with GTK 4.14.5.
 class wxGTKDialogAsyncResult
 {
 public:

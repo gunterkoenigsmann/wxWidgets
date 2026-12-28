@@ -145,8 +145,7 @@ static wxMenu* GetRootParentMenu(wxMenu* menu)
 // GMenuModel describes the structure, GActions carry the behaviour and
 // GtkPopoverMenu/GtkPopoverMenuBar are views rendering a model. There are no
 // per-item widgets at all, so this is a rewrite of the backend rather than a
-// translation of it. See docs/gtk/gtk4-phase-menu-design.md for the design and
-// docs/gtk/probes/gtk4-menu-actions.c for the probe it is based on.
+// translation of it.
 
 #include <string.h>
 
@@ -439,8 +438,7 @@ void wxMenuBar::GTKRebuildModel()
             // handle this item" -- and refusing it costs more than the grey:
             // the label is dropped from the bar altogether, and the menus
             // after it come out in the wrong order, because the tracker's
-            // bookkeeping does not survive an item it would not take. See
-            // #253.
+            // bookkeeping does not survive an item it would not take.
             //
             // So this is a trade rather than a fix for everything: the title
             // is in its place and opens on to nothing, where GTK+ 3 greys it

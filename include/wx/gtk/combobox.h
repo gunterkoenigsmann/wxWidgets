@@ -29,7 +29,7 @@ typedef struct _GtkEntry GtkEntry;
 // passes both the wxTextEntry and the wxItemContainer test suites here, so
 // wxGTK4 uses it rather than carrying a deprecated widget or growing a third
 // implementation. Its drop button is still drawn by GTK, through
-// wxRendererNative. See #183.
+// wxRendererNative.
 class WXDLLIMPEXP_CORE wxComboBox : public wxOwnerDrawnComboBox
 {
 public:

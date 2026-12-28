@@ -2374,8 +2374,9 @@ void wxTopLevelWindowGTK::DoSetSize( int x, int y, int width, int height, int si
         // m_y would name a position the window has never been at. This is
         // acted on rather than ignored -- wxComboCtrl closes its popup on it
         // and wxAUI docks a floating pane from it. GetPosition() still
-        // answers with what was asked for, which is a separate question:
-        // see docs/gtk/wayland-testing.md.
+        // answers with what was asked for: the real position is unknowable,
+        // and answering anything else would break callers without making
+        // any of them right.
         if ( moved )
         {
             wxMoveEvent event(wxPoint(m_x, m_y), GetId());

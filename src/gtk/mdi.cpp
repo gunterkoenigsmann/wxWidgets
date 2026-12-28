@@ -312,7 +312,7 @@ wxMDIChildFrame::~wxMDIChildFrame()
     // child has been unparented behind its back leaves that list stale --
     // which its dispose then trips over, one
     // "gtk_stack_remove: assertion 'gtk_widget_get_parent (child) ==
-    // GTK_WIDGET (stack)' failed" per page. See #255.
+    // GTK_WIDGET (stack)' failed" per page.
     if ( m_widget && m_parent && m_parent->m_widget &&
             GTK_IS_NOTEBOOK(m_parent->m_widget) )
     {

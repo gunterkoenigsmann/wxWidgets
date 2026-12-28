@@ -328,9 +328,8 @@ static void gtk_assert_dialog_save_backtrace_callback(GtkWidget*, GtkAssertDialo
      *
      * GtkFileChooserDialog is deprecated under GTK4, and the GtkFileDialog
      * that replaces it does not appear at all on a machine whose portal
-     * answers and shows nothing -- measured in
-     * docs/gtk/probes/gtk4-filedialog-portal-hang.c, and the reason
-     * wxFileDialog is the generic one under GTK4 (#182). So this asks
+     * answers and shows nothing, which is also why wxFileDialog is the
+     * generic one under GTK4. So this asks
      * wxFileDialog, which opens either way, rather than choosing between two
      * GTK dialogs that each fail somewhere.
      *

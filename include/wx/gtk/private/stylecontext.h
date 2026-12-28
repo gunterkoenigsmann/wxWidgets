@@ -60,9 +60,8 @@ private:
     // gtk_style_context_set_parent(): a GtkStyleContext can only be obtained
     // from a real widget now. So instead of describing a synthetic CSS node
     // path, we build an actual (never shown, never realized) widget hierarchy
-    // and walk it. See docs/gtk/gtk4-stylecontext-design.md -- in particular,
-    // the hierarchy really has to be parented, because a node's style
-    // genuinely resolves differently depending on its ancestors.
+    // and walk it. The hierarchy really has to be parented, because a node's
+    // style genuinely resolves differently depending on its ancestors.
     //
     // m_root is owned (ref_sink'd, released in the dtor); m_current is
     // borrowed and points at the node we have descended to so far, and
@@ -74,7 +73,7 @@ private:
     // released when its parent is destroyed -- only a parent that knows about
     // the child unparents it in dispose, and these parents don't -- so each
     // one has to be unparented explicitly, deepest first. Verified with a weak
-    // pointer; see docs/gtk/probes/.
+    // pointer.
     GSList* m_created;
 
     // Create a widget of the given type and attach it under m_current
@@ -123,8 +122,7 @@ bool wxGTKLookupThemeColour(GtkWidget* widget, const char* name, wxColour& color
 //
 // That is what this does: one CSS class per side per property, all in a single
 // provider installed once for the display. Two things about it are
-// load-bearing, and both were measured rather than assumed
-// (docs/gtk/probes/gtk4-style-metrics-replacements.c):
+// load-bearing, and both were measured rather than assumed:
 //
 //  - The provider sits at GTK_STYLE_PROVIDER_PRIORITY_USER, above the theme
 //    and above anything the application loads. At equal priority the rule

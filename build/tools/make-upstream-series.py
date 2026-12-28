@@ -243,7 +243,12 @@ FATAL_TRACES = (
     re.compile(r"WXAUI_DRAGLOG"),
 )
 WARN_TRACES = (
-    re.compile(r"\b(?:see|issue)\s+#[0-9]+", re.I),
+    # This fork's issues have at most three digits; upstream's and colours
+    # such as #808080 have more, and a "&#" entity has the "&" in front.
+    re.compile(r"(?<![\w&/])#[0-9]{1,3}\b"),
+    # docs/gtk/ is upstream's too, but what this fork added there is left out
+    # of every step, so a pointer into it points at nothing.
+    re.compile(r"\bdocs/gtk/(?:gtk4-|probes/|wayland-|x11-|upstream-)"),
 )
 
 def check_no_fork_traces(paths, step):
@@ -267,7 +272,7 @@ def check_no_fork_traces(paths, step):
             elif any(rx.search(line) for rx in WARN_TRACES):
                 warn.append(where)
     for w in warn:
-        print("   WARNUNG: Fork-Issue-Referenz in %s:" % step, w)
+        print("   WARNUNG: Fork-Referenz in %s:" % step, w)
     if fatal:
         print("FEHLER: Fork-only-Spuren in", step)
         for b in fatal:

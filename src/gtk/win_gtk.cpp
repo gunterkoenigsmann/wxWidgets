@@ -546,7 +546,7 @@ static GtkAccessible* pizza_get_first_accessible_child(GtkAccessible* accessible
 // as a bare widget where the GtkFixed it derives from reports a generic
 // container. GENERIC is both more accurate and the only value GTK will let an
 // instance override later, should a way of setting the role per instance be
-// found: see docs/gtk/gtk4-accessibility.md.
+// found.
 static void pizza_set_default_accessible_role(GtkWidgetClass* widget_class)
 {
     gtk_widget_class_set_accessible_role(widget_class,
@@ -1616,7 +1616,7 @@ static void pizza_size_allocate(GtkWidget* widget, int width, int WXUNUSED(heigh
         // at the 1x1 it was put here with is what produced hundreds of
         // "attempt to allocate GtkText text with width -17 and height -1" in a
         // suite run: a GtkDropDown given 1x1 lays its own contents out at 1
-        // minus its padding. See #250.
+        // minus its padding.
         //
         // Not gtk_widget_should_layout(), which asks about visibility and
         // nativeness but not about this.
@@ -1797,9 +1797,8 @@ static void children_get_preferred_size(const GList* p)
 // GTK4 merged get_preferred_width/height and adjust_size_request into one
 // measure() vfunc. The GtkToolItem special case in the old
 // pizza_adjust_size_request() below is gone here because GtkToolItem
-// itself doesn't exist under GTK4 (see toolbar.cpp's deferred
-// GtkToolbar/GtkToolItem redesign in docs/gtk/gtk4-status.md) -- there is
-// currently no way for a wxPizza to be inside one, so always reporting a
+// itself doesn't exist under GTK4 -- there is no way for a wxPizza to be
+// inside one, so always reporting a
 // zero minimum (the common case in the GTK3 code below) is correct as-is.
 static void pizza_measure(GtkWidget* widget, GtkOrientation orientation, int /* for_size */,
                            int* minimum, int* natural, int* minimum_baseline, int* natural_baseline)
@@ -1917,7 +1916,7 @@ static int gs_snapshotDepth = 0;
 // was for a windowless widget -- so everything downstream of
 // GTKSendPaintEvents() is unaffected. wxPizza::snapshot_content() makes the
 // node itself rather than through gtk_snapshot_append_cairo(), so that it can
-// keep it. See docs/gtk/gtk4-phase4-paint-model-design.md.
+// keep it.
 //
 // A vfunc carries no user data where the signal carried the wxWindow, so the
 // owner is looked up from the widget; wxWindowGTK sets it when it would
@@ -2441,7 +2440,6 @@ GtkWidget* wxPizza::New(long windowStyle)
     //
     // Nothing about this is diagnosable from the code: the vfuncs are assigned
     // in class_init exactly as under GTK3, and GTK simply never asks for them.
-    // See docs/gtk/probes/gtk4-layout-manager.c.
     //
     // wx does all of its own layout, so it wants no layout manager. put()
     // below therefore cannot use gtk_fixed_put() either, as that reaches
@@ -2452,8 +2450,7 @@ GtkWidget* wxPizza::New(long windowStyle)
     // GTK4: no widget (other than a toplevel's implicit surface) has its
     // own window any more, and event delivery goes entirely through
     // GtkEventController objects instead of enabling raw event types via
-    // a mask -- see docs/gtk/gtk4-phase3-input-model-design.md, not yet
-    // implemented.
+    // a mask.
 #elif defined(__WXGTK3__)
     gtk_widget_set_has_window(widget, true);
     gtk_widget_add_events(widget,

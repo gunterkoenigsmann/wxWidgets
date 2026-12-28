@@ -53,7 +53,7 @@ typedef wxScopedArray<wxDataFormat> wxDataFormatArray;
 //
 // wxClipboard's API is synchronous, so GetData() bridges the two with a nested
 // main loop, the same way modal dialogs and popup menus do elsewhere in this
-// port. The critical detail -- see docs/gtk/probes/gtk4-clipboard.c -- is that
+// port. The critical detail is that
 // the whole read, including draining the GInputStream, must stay asynchronous
 // and be pumped by that one loop. When the clipboard is locally owned the
 // stream's writer is our own content provider, running on the same main
@@ -434,8 +434,8 @@ void wxClipboard::Clear()
     // between loses the new contents entirely: the SelectionClear caused by
     // the release is acted on after the claim, and takes what was just set
     // with it. Measured on GTK 4.14.5, and reproducible with no wx involved at
-    // all: see docs/gtk/probes/gtk4-clipboard-reclaim.c, where that sequence
-    // fails ten times out of ten while every other one is reliable.
+    // all: that sequence fails ten times out of ten while every other one is
+    // reliable.
     //
     // So the release waits for the main loop, and AddData() cancels it if a
     // new claim comes first. What wx itself reports is cleared immediately

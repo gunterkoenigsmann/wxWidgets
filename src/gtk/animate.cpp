@@ -49,7 +49,7 @@ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 //
 // GtkPicture with GTK_CONTENT_FIT_SCALE_DOWN behaves the way GtkImage used to
 // -- natural size and centred, scaled down only when the frame is too big to
-// fit. docs/gtk/probes/gtk-image-natural-size.c measures all three.
+// fit.
 
 namespace
 {

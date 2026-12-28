@@ -56,7 +56,7 @@
 //    its vfunc. So the chain has to exist before the walk starts, and the
 //    objects are made all at once the first time anything asks for them
 //    (or soon after, see RequestChildren()).
-//    Verified on GTK 4.14.5 by docs/gtk/probes/gtk4-a11y-virtual-child.c.
+//    Verified on GTK 4.14.5.
 
 // ----------------------------------------------------------------------------
 // wx vocabulary -> GTK vocabulary
@@ -647,8 +647,8 @@ public:
                 // The parent and the next sibling are given in one call
                 // because giving them separately, with
                 // gtk_accessible_update_next_accessible_sibling(), drops a
-                // reference on the parent widget -- see
-                // docs/gtk/probes/gtk4-a11y-virtual-child.c. The sibling is
+                // reference on the parent widget, at least in GTK 4.14.5.
+                // The sibling is
                 // null because it is answered by a vfunc instead: siblings
                 // are made as the walk reaches them, not in advance.
                 gtk_accessible_set_accessible_parent(GTK_ACCESSIBLE(child),

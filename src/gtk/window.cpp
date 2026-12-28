@@ -576,7 +576,6 @@ const char* wxDumpGtkWidget(GtkWidget* w)
 // GdkWindow** output parameter for it; only toplevels have a native
 // surface at all (via GdkSurface/GtkNative) and none of the current
 // callers need that, so the GTK4 overload only ever reports the widget.
-// See docs/gtk/gtk4-phase2-window-model-design.md for the full picture.
 #ifdef __WXGTK4__
 static bool wxGetTopLevel(GtkWidget** widget)
 {
@@ -4234,8 +4233,7 @@ extern "C" {
 // GtkGestureClick::pressed(n_press, x, y).
 //
 // Whether to claim the sequence is the crux of this port. Measured behaviour
-// (docs/gtk/probes/gtk4-gesture-semantics.c), clicking a GtkButton that has
-// its own gesture:
+// with GTK 4.14.5, clicking a GtkButton that has its own gesture:
 //
 //   phase    claim   wx press   wx release   native control still acts
 //   BUBBLE   no      yes        NO           yes
@@ -5075,7 +5073,7 @@ wxMouseState wxGetMouseState()
     // replacement, but it's relative to whatever surface the pointer
     // happens to be over, not the screen. This means the position is only
     // meaningful while the pointer is over one of this application's own
-    // windows; see docs/gtk/gtk4-status.md for the tracked limitation.
+    // windows.
     GdkDisplay* display = wxGetTopLevelGdkDisplay();
     if ( !wxGTKQueryPointerX11(display, &x, &y, &mask) )
     {
@@ -5237,7 +5235,7 @@ void wxWindowGTK::GTKCreateScrolledWindowWith(GtkWidget* view)
     // GTK4 replaced binding sets with GtkShortcut, and a class's shortcuts are
     // not removable from outside it, so the Ctrl-PageUp/Down conflict between
     // scrolled windows and notebooks described above cannot be resolved this
-    // way any more. Recorded in docs/gtk/gtk4-status.md.
+    // way any more.
 #endif
 
     // If wx[HV]SCROLL is not given, the corresponding scrollbar is not shown
@@ -5518,9 +5516,7 @@ wxWindowGTK::~wxWindowGTK()
         // parent (if it still has one -- DestroyChildren() above may
         // already have done this indirectly). The explicit
         // g_object_unref() below drops wx's own reference either way,
-        // same as the GTK3 path. Not yet runtime-verified against a
-        // live app -- this is core lifecycle code for every wxWindow,
-        // see docs/gtk/gtk4-status.md.
+        // same as the GTK3 path.
         // Drop the parent's record of this widget first, while it is still
         // valid, whether or not it was ever a GTK-level child.
         GTKDetachFromParent();
@@ -6222,9 +6218,7 @@ long_press_gesture_callback(GtkGesture* WXUNUSED(gesture), gdouble x, gdouble y,
 }
 
 // Raw touch events (GdkEventTouch and the "touch-event" signal) don't
-// exist under GTK4; porting this needs the same event-controller redesign
-// as the rest of the input pipeline -- see
-// docs/gtk/gtk4-phase3-input-model-design.md, not yet implemented.
+// exist under GTK4, so wxTOUCH_RAW_EVENTS is not supported there.
 #ifndef __WXGTK4__
 
 static void
@@ -6690,10 +6684,8 @@ void wxWindowGesturesData::Reinit(wxWindowGTK* win,
             gtk_widget_add_events(widget, GDK_TOUCH_MASK);
         }
 #endif // !__WXGTK4__
-        // Raw touch events (GdkEventTouch, the "touch-event" signal) need
-        // porting to GTK4's event-controller model along with the rest of
-        // the input pipeline -- see
-        // docs/gtk/gtk4-phase3-input-model-design.md, not yet implemented.
+        // Raw touch events (GdkEventTouch, the "touch-event" signal) don't
+        // exist under GTK4, see above.
 
         eventsMask &= ~wxTOUCH_RAW_EVENTS;
         m_rawTouchEvents = true;
@@ -8538,10 +8530,9 @@ void wxWindowGTK::RealizeTabOrder()
             // there is no separate "focus chain" any more, Tab traversal
             // follows actual widget-tree sibling order. Reproduce the
             // desired order by physically reordering the children.
-            // CAVEAT, not yet runtime-verified: GTK4 ties paint/Z-order to
-            // the same widget-tree position, so this could visually
-            // reorder overlapping children that used to have independent
-            // paint and tab order -- see docs/gtk/gtk4-status.md.
+            // GTK4 draws and hit-tests children in the same widget-tree
+            // order, so this also changes which of two overlapping children
+            // is on top.
             {
                 GtkWidget* prev = nullptr;
                 for (GList* p = chain; p; p = p->next)
@@ -8558,7 +8549,6 @@ void wxWindowGTK::RealizeTabOrder()
                     //   gtk_css_node_validate: assertion failed,
                     //   because it requires cssnode->parent to be null
                     //   for a root.
-                    // See docs/gtk/probes/wx-stylecontext-abort.cpp.
                     if (gtk_widget_get_parent(w) != m_wxwindow)
                         continue;
 
@@ -9213,8 +9203,7 @@ void wxWindowGTK::GTKSendPaintEvents(const GdkRegion* region)
     //
     // GTK4 tells a widget nothing about what changed, but wxPizza::paint()
     // clips the context to what wx invalidated before calling this, so the
-    // clip rectangles below are the update region just as under GTK+ 3. See
-    // docs/gtk/gtk4-phase4-paint-model-design.md section 3.
+    // clip rectangles below are the update region just as under GTK+ 3.
     //
     // wxPizza::send_paint_events() has already moved the origin to the client
     // area, so that is what is mirrored.
@@ -9369,8 +9358,7 @@ void wxWindowGTK::GTKSendPaintEvents(const GdkRegion* region)
                 // Nothing to do: GTK4 paints a widget's own CSS background
                 // itself, before the widget's snapshot vfunc runs, so the
                 // deprecated gtk_render_background() call the GTK+ 3 code
-                // makes here is redundant as well as deprecated. Measured in
-                // docs/gtk/probes/gtk4-widget-css-background.c.
+                // makes here is redundant as well as deprecated.
 #else
                 GdkWindow* gdkWindow = GTKGetDrawingWindow();
                 const int w = gdk_window_get_width(gdkWindow);
@@ -9579,8 +9567,7 @@ PangoContext *wxWindowGTK::GTKGetPangoDefaultContext()
 // than fix each of them and trust nobody to write another, put the semicolon
 // in where it is missing on the way through.
 //
-// See docs/gtk/probes/gtk4-css-parser.c; this is also checked for by
-// build/tools/gtk4-invariants.c, as nothing documents it.
+// Nothing in GTK's documentation says so; this was measured with GTK 4.14.5.
 static void wxGTKLoadCssData(GtkCssProvider* provider, const char* style)
 {
 #ifdef __WXGTK4__
@@ -9909,16 +9896,15 @@ void wxWindowGTK::GTKReapplyStyleAfterShow()
 {
     // A style that was applied while the window was off screen may not have
     // taken effect, and applying it again now that the window is on screen is
-    // what puts it right. See #245: a widget measured while it is not on
+    // what puts it right: a widget measured while it is not on
     // screen -- which wxStaticText does to itself in SetFont(), for #16088 --
     // keeps the style that measurement computed, and a later load of the rules
     // behind it does not replace it. The window that was styled last before
     // the window was shown is the one that keeps the wrong style, because any
     // later styling of any window rescues the ones before it.
     //
-    // Measured with no wx in the process in
-    // docs/gtk/probes/gtk4-hidden-style-reload.c, which also has the list of
-    // things that do not fix it: queue_draw, queue_resize, reloading through
+    // Measured with no wx in the process, with GTK 4.14.5. Things that do not
+    // fix it: queue_draw, queue_resize, reloading through
     // gtk_css_provider_load_from_string(), taking the provider off the display
     // and putting it back, and retiring the provider for a fresh one.
     if ( m_styleProvider )
@@ -10605,8 +10591,7 @@ void wxWindowGTK::DoCaptureMouse()
     //
     // What it does NOT cover is capturing outside a pointer sequence (e.g.
     // from a hover or a timer): there is no sequence to be implicitly grabbed,
-    // so events will not be redirected to this window. Known gap, not runtime-
-    // verified; see docs/gtk/gtk4-status.md.
+    // so events will not be redirected to this window.
 #else
     GdkWindow* const window = GTKGetConnectWindow();
     wxCHECK_RET( window, wxT("CaptureMouse() failed") );

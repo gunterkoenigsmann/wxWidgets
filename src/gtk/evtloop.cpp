@@ -542,8 +542,6 @@ void wxGUIEventLoop::DoYieldFor(long eventsToProcess)
     // wx events, which the base class handles below; what is lost is deferring
     // *native* ones, so e.g. YieldFor(wxEVT_CATEGORY_UI) no longer keeps user
     // input from reaching a window during the yield.
-    //
-    // See docs/gtk/gtk4-status.md for this as a recorded fidelity gap.
     while ( Pending() )
         g_main_context_iteration(nullptr, FALSE);
 

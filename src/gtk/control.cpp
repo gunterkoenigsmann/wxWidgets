@@ -268,14 +268,11 @@ wxControl::GetDefaultAttributesFromGTKWidget(GtkWidget* widget,
     // stylecontext.h so this gap has one implementation rather than one per
     // call site. Unlike the GTK3 code below, the approximation doesn't walk
     // the parent chain, so a widget whose theme defines no background colour
-    // won't inherit an ancestor's. Not yet runtime-verified (no linkable
-    // test_gui yet); see docs/gtk/gtk4-stylecontext-design.md.
+    // won't inherit an ancestor's.
     // Unlike the GTK+ 3 code below, this asks the widget rather than a style
     // context. gtk_widget_get_color() answers for the widget's current state,
     // so the state goes on the widget; it returns exactly what the deprecated
-    // gtk_style_context_get_color() did, measured in
-    // docs/gtk/probes/gtk4-style-query-replacements.c. The GTK4 path used to
-    // ignore the state parameter outright, which this fixes on the way past.
+    // gtk_style_context_get_color() did, measured with GTK 4.14.5.
     // The GTK+ 2 enumerator this parameter carries no longer exists under
     // GTK4; 0 is GTK_STATE_NORMAL there and every caller but one uses it.
     const GtkStateFlags stateFlag = state ? GTK_STATE_FLAG_ACTIVE

@@ -1209,7 +1209,7 @@ namespace
 // only with GTK_PICK_NON_TARGETABLE: the label inside a row is not targetable,
 // and with the default flags the pick stops at the list view itself and every
 // query answers "nothing here" -- which looks exactly like the mechanism not
-// working. See docs/gtk/probes/gtk4-listview-vs-listbox.c.
+// working.
 GtkListItem* wxGTKPickListItem(GtkWidget* listview, double x, double y)
 {
     GtkWidget* w = gtk_widget_pick(listview, x, y,
