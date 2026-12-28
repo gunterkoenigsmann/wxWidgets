@@ -188,6 +188,7 @@ GDBusProxy* wxGDBusLoginManagerProxy::CreateProxyLoginManager()
             _("Failed to open D-Bus connection to the login manager: %s"),
             error.GetMessage()
         );
+        return nullptr;
     }
 
     g_signal_connect(proxyLoginManager, "g-signal",

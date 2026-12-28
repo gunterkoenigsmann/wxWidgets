@@ -324,3 +324,42 @@ TEST_CASE("ToolBar::DeleteUnderPointer", "[toolbar][gtk]")
 }
 
 #endif // __WXGTK4__ && wxUSE_STATUSBAR && wxUSE_TOOLBAR
+
+#if wxUSE_MINIFRAME
+
+#include "wx/dcclient.h"
+#include "wx/minifram.h"
+#include "wx/stopwatch.h"
+
+// A mini frame draws its own decorations around its contents, and the
+// contents must be painted too.
+TEST_CASE("MiniFrame::PaintsContents", "[frame]")
+{
+    std::unique_ptr<wxMiniFrame> frame(new wxMiniFrame
+        (
+            wxTheApp->GetTopWindow(), wxID_ANY, "Mini",
+            wxPoint(50, 50), wxSize(200, 150),
+            wxCAPTION | wxRESIZE_BORDER | wxCLOSE_BOX
+        ));
+    wxWindow* const child = new wxWindow(frame.get(), wxID_ANY);
+
+    int painted = 0;
+    child->Bind(wxEVT_PAINT, [&](wxPaintEvent&)
+        {
+            wxPaintDC dc(child);
+            ++painted;
+        });
+
+    frame->Show();
+
+    wxStopWatch sw;
+    while ( !painted && sw.Time() < 2000 )
+    {
+        wxYield();
+        wxMilliSleep(5);
+    }
+
+    CHECK( painted > 0 );
+}
+
+#endif // wxUSE_MINIFRAME
