@@ -7510,6 +7510,50 @@ static void wxGTKGetOriginInRoot(GtkWidget* widget, int* org_x, int* org_y)
 
 #endif // __WXGTK4__
 
+#ifdef __WXGTK4__
+
+// wx positions the children of a wxPizza itself, and m_x and m_y say where.
+// Any other child -- a notebook page, or a frame's toolbar or status bar -- is
+// placed by GTK, and only GTK knows where it is. Replace the position with
+// the one GTK gives, relative to the parent's client area and counted in the
+// parent's layout direction, as m_x is, for such a window.
+static void
+wxGTKGetPositionPlacedByGTK(const wxWindowGTK* win, int* xx, int* yy)
+{
+    const wxWindowGTK* const parent = win->GetParent();
+    GtkWidget* const ref = parent->m_wxwindow ? parent->m_wxwindow
+                                              : parent->m_widget;
+    if ( gtk_widget_get_parent(win->m_widget) == ref )
+        return;
+
+    // A widget's own coordinates start inside its CSS border and padding,
+    // while a wx position is that of the whole area allocated to it, so
+    // compare the widgets' bounds rather than their origins.
+    graphene_rect_t bounds,
+                    refBounds;
+    if ( !gtk_widget_compute_bounds(win->m_widget, ref, &bounds) ||
+         !gtk_widget_compute_bounds(ref, ref, &refBounds) )
+        return;
+
+    int x = int(bounds.origin.x - refBounds.origin.x);
+    int y = int(bounds.origin.y - refBounds.origin.y);
+    if ( parent->m_wxwindow )
+    {
+        GtkBorder border;
+        WX_PIZZA(parent->m_wxwindow)->get_border(border);
+        x -= border.left;
+        y -= border.top;
+    }
+
+    if ( parent->GetLayoutDirection() == wxLayout_RightToLeft )
+        x = parent->GetClientSize().x - x - win->GetSize().x;
+
+    *xx = x;
+    *yy = y;
+}
+
+#endif // __WXGTK4__
+
 void wxWindowGTK::DoClientToScreen( int *x, int *y ) const
 {
     wxCHECK_RET( (m_widget != nullptr), wxT("invalid window") );
@@ -7537,6 +7581,9 @@ void wxWindowGTK::DoClientToScreen( int *x, int *y ) const
     {
         int xx, yy;
         DoGetPosition(&xx, &yy);
+#ifdef __WXGTK4__
+        wxGTKGetPositionPlacedByGTK(this, &xx, &yy);
+#endif
         if (m_wxwindow)
         {
             GtkBorder border;

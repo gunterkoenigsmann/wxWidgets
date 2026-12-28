@@ -25,6 +25,8 @@
 
     #include "waitfor.h"
 
+    #include "wx/notebook.h"
+    #include "wx/panel.h"
     #include "wx/uiaction.h"
 
     #include <functional>
@@ -185,6 +187,74 @@ TEST_CASE_METHOD(FrameTestCase, "ToolBar::ChangeTool", "[toolbar][gtk]")
     GdkPaintable* const old = shown();
     toolBar->SetToolDisabledBitmap(2, wxArtProvider::GetBitmap(wxART_ERROR));
     CHECK( shown() != old );
+}
+
+TEST_CASE_METHOD(FrameTestCase, "Frame::PointerOverChildren", "[frame][gtk]")
+{
+#if wxUSE_UIACTIONSIMULATOR
+    if ( !EnableUITests() )
+        return;
+
+    // Windows which GTK places rather than wx: the frame's own bars and a
+    // notebook's page.
+    wxToolBar* const toolBar = m_frame->CreateToolBar();
+    toolBar->AddTool(1, "Tool", wxArtProvider::GetBitmap(wxART_NEW));
+    toolBar->Realize();
+    wxStatusBar* const statusBar = m_frame->CreateStatusBar();
+    wxNotebook* const notebook = new wxNotebook(m_frame, wxID_ANY);
+    wxPanel* const page = new wxPanel(notebook);
+    notebook->AddPage(page, "Page");
+    m_frame->SendSizeEvent();
+
+    GtkWidget* const tool = gtk_widget_get_first_child(toolBar->GetHandle());
+    REQUIRE( tool );
+    graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+    REQUIRE( WaitFor("layout", [&]()
+        {
+            return page->GetSize().y > 0 &&
+                   gtk_widget_compute_bounds(tool, toolBar->GetHandle(),
+                                             &bounds) &&
+                   bounds.size.width > 0;
+        }) );
+
+    wxUIActionSimulator sim;
+
+    // Moving the pointer to where ClientToScreen() says a point is must put
+    // it over that point.
+    for ( wxWindow* const win : { static_cast<wxWindow*>(statusBar),
+                                  static_cast<wxWindow*>(page) } )
+    {
+        INFO(win->GetClassInfo()->GetClassName());
+
+        wxPoint where(-1, -1);
+        const auto onMotion = [&](wxMouseEvent& event)
+        {
+            where = event.GetPosition();
+            event.Skip();
+        };
+        win->Bind(wxEVT_MOTION, onMotion);
+
+        const wxPoint pt(10, 5);
+        sim.MouseMove(win->ClientToScreen(pt));
+        WaitFor("motion", [&]() { return where == pt; });
+        CHECK( where == pt );
+
+        win->Unbind(wxEVT_MOTION, onMotion);
+    }
+
+    // The toolbar draws nothing itself: check that the tool sees the pointer.
+    int entered = 0;
+    m_frame->Bind(wxEVT_TOOL_ENTER, [&](wxCommandEvent& event)
+    {
+        if ( event.GetSelection() == 1 )
+            entered++;
+    });
+
+    sim.MouseMove(toolBar->ClientToScreen(wxPoint(
+        int(bounds.origin.x + bounds.size.width / 2),
+        int(bounds.origin.y + bounds.size.height / 2))));
+    CHECK( WaitFor("pointer over the tool", [&]() { return entered > 0; }) );
+#endif // wxUSE_UIACTIONSIMULATOR
 }
 
 TEST_CASE("ToolBar::DeleteUnderPointer", "[toolbar][gtk]")
