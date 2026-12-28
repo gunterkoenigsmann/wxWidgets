@@ -2476,6 +2476,40 @@ void wxTopLevelWindowGTK::DoSetClientSize(int width, int height)
     }
 }
 
+#ifdef __WXGTK4__
+
+void wxTopLevelWindowGTK::DoGetScreenPosition(int *x, int *y) const
+{
+    GdkSurface* const surface = m_widget
+        ? gtk_native_get_surface(GTK_NATIVE(m_widget))
+        : nullptr;
+
+    // Under X11 the server knows where the window is, and so does
+    // GetPosition(). Elsewhere, Wayland in particular, a client is never told
+    // where its windows are, and the screen coordinates of every window inside
+    // this one, as ClientToScreen() returns them, count from the surface of
+    // this one instead. Report this window's position in those coordinates
+    // too, so that they can be compared with its children's, and leave
+    // GetPosition() returning what the application asked for.
+    if ( !surface || wxGTKImpl::CanAskServerAbout(surface) )
+    {
+        base_type::DoGetScreenPosition(x, y);
+        return;
+    }
+
+    // With client-side decorations the surface also holds the shadow, which
+    // lies outside the window.
+    double sx = 0,
+           sy = 0;
+    gtk_native_get_surface_transform(GTK_NATIVE(m_widget), &sx, &sy);
+    if ( x )
+        *x = int(sx);
+    if ( y )
+        *y = int(sy);
+}
+
+#endif // __WXGTK4__
+
 void wxTopLevelWindowGTK::DoGetClientSize( int *width, int *height ) const
 {
     wxCHECK_RET(m_widget, "invalid frame");

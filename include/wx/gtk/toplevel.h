@@ -212,6 +212,10 @@ protected:
     virtual void DoSetClientSize(int width, int height) override;
     virtual void DoGetClientSize(int *width, int *height) const override;
 
+#ifdef __WXGTK4__
+    virtual void DoGetScreenPosition(int *x, int *y) const override;
+#endif
+
     // string shown in the title bar
     wxString m_title;
 
