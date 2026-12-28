@@ -5409,6 +5409,38 @@ void wxWindowGTK::GTKDisconnect(void* instance)
     g_signal_handlers_disconnect_by_data(instance, this);
 }
 
+#ifdef __WXGTK4__
+// Disconnect the handlers connected with this window as data from the event
+// controllers of the widget and of its descendants, stopping at those which
+// belong to another window.
+static void wxGTKDisconnectControllers(GtkWidget* widget, wxWindowGTK* win)
+{
+    void* const owner = g_object_get_data(G_OBJECT(widget), wxGTK_WINDOW_KEY);
+    if ( owner && owner != win )
+        return;
+
+    if ( owner )
+        g_object_set_data(G_OBJECT(widget), wxGTK_WINDOW_KEY, nullptr);
+
+    GListModel* const controllers = gtk_widget_observe_controllers(widget);
+    const guint count = g_list_model_get_n_items(controllers);
+    for ( guint n = 0; n < count; n++ )
+    {
+        gpointer const controller = g_list_model_get_item(controllers, n);
+        g_signal_handlers_disconnect_by_data(controller, win);
+        g_object_unref(controller);
+    }
+    g_object_unref(controllers);
+
+    for ( GtkWidget* child = gtk_widget_get_first_child(widget);
+          child;
+          child = gtk_widget_get_next_sibling(child) )
+    {
+        wxGTKDisconnectControllers(child, win);
+    }
+}
+#endif // __WXGTK4__
+
 wxWindowGTK::~wxWindowGTK()
 {
     SendDestroyEvent();
@@ -5457,6 +5489,13 @@ wxWindowGTK::~wxWindowGTK()
     // And wxGTKFocusOwner() must not answer with a window that is going away.
     if ( m_focusWidget )
         g_object_set_data(G_OBJECT(m_focusWidget), WX_FOCUS_OWNER, nullptr);
+
+    // The same goes for all the other controllers: GTK reports the pointer
+    // leaving a widget that is unmapped under it, which would send
+    // wxEVT_LEAVE_WINDOW to a window whose derived classes are destroyed
+    // already.
+    if ( m_widget )
+        wxGTKDisconnectControllers(m_widget, this);
 #endif // __WXGTK4__
 
     if (m_wxwindow)
