@@ -2121,6 +2121,69 @@ TEST_CASE_METHOD(WindowTestCase, "Window::PartialRepaintKeepsTheRest",
     CHECK( colourAt(150, 50) == *wxGREEN );
 }
 
+// A child sized to nothing must disappear from the screen, and come back when
+// it is given a size again, while still counting as shown in between: it is
+// the size that hides it, not Show().
+//
+// GTK4 only, as reading the screen back is not reliable enough elsewhere:
+// under GTK+ 3 and Xvfb, wxScreenDC went on reading the hidden child's red
+// for the whole second that the screen itself showed the parent's blue.
+TEST_CASE_METHOD(WindowTestCase, "Window::ZeroSize", "[window]")
+{
+    if ( !wxTestCanReadScreen() )
+        return;
+
+    wxWindow* const parent = m_window;
+    parent->SetSize(200, 100);
+    parent->SetBackgroundStyle(wxBG_STYLE_PAINT);
+    parent->Bind(wxEVT_PAINT, [parent](wxPaintEvent&)
+    {
+        wxPaintDC dc(parent);
+        dc.SetBrush(*wxBLUE_BRUSH);
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.DrawRectangle(parent->GetClientSize());
+    });
+
+    wxWindow* const child = new wxWindow(parent, wxID_ANY,
+                                         wxPoint(0, 0), wxSize(100, 100));
+    child->SetBackgroundStyle(wxBG_STYLE_PAINT);
+    child->Bind(wxEVT_PAINT, [child](wxPaintEvent&)
+    {
+        wxPaintDC dc(child);
+        dc.SetBrush(*wxRED_BRUSH);
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.DrawRectangle(child->GetClientSize());
+    });
+
+    const auto colourAt = [parent](int x, int y)
+    {
+        YieldForAWhile(200);
+        const wxImage img = wxTestCaptureWindow(parent).ConvertToImage();
+        return wxColour(img.GetRed(x, y), img.GetGreen(x, y),
+                        img.GetBlue(x, y));
+    };
+
+    // The control: both colours have to be readable before the absence of
+    // one of them means anything.
+    REQUIRE( wxTestWaitForPaint(parent) );
+    REQUIRE( colourAt(50, 50) == *wxRED );
+    REQUIRE( colourAt(150, 50) == *wxBLUE );
+
+    child->SetSize(0, 0);
+    CHECK( child->GetSize() == wxSize(0, 0) );
+    CHECK( child->IsShown() );
+    REQUIRE( wxTestWaitForPaint(parent) );
+    CHECK( colourAt(50, 50) == *wxBLUE );
+
+    child->SetSize(100, 100);
+    CHECK( colourAt(50, 50) == *wxRED );
+
+    // Not only drawn again from what it painted last, but repainted when
+    // asked to. Both depend on the parent being redrawn once the child has a
+    // size again, see wxPizza::size_allocate_child().
+    CHECK( wxTestWaitForPaint(child) );
+}
+
 #endif // __WXGTK4__
 
 #ifdef __WXGTK4__
