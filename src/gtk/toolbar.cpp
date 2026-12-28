@@ -165,6 +165,31 @@ static wxToolBarTool* wxGTKToolFromWidget(GtkWidget* widget)
         g_object_get_data(G_OBJECT(widget), "wx-toolbar-tool"));
 }
 
+// Disconnect everything connected to the tool's widgets with the tool as data:
+// the handlers of the widgets themselves and of their event controllers.
+static void wxGTKDisconnectTool(GtkWidget* widget, wxToolBarTool* tool)
+{
+    g_signal_handlers_disconnect_by_data(widget, tool);
+
+    GListModel* const controllers = gtk_widget_observe_controllers(widget);
+    const guint count = g_list_model_get_n_items(controllers);
+    for ( guint n = 0; n < count; n++ )
+    {
+        GObject* const controller =
+            G_OBJECT(g_list_model_get_item(controllers, n));
+        g_signal_handlers_disconnect_by_data(controller, tool);
+        g_object_unref(controller);
+    }
+    g_object_unref(controllers);
+
+    for ( GtkWidget* child = gtk_widget_get_first_child(widget);
+          child;
+          child = gtk_widget_get_next_sibling(child) )
+    {
+        wxGTKDisconnectTool(child, tool);
+    }
+}
+
 #else // !__WXGTK4__
 
 extern "C" {
@@ -622,6 +647,25 @@ void wxToolBar::Init()
 
 wxToolBar::~wxToolBar()
 {
+#ifdef __WXGTK4__
+    // The tools are deleted before the widgets showing them, and GTK still
+    // emits signals while taking those apart: "leave", if the pointer is over
+    // a tool when it is unmapped. Don't let them reach the deleted tools.
+    for ( wxToolBarToolsList::compatibility_iterator node = m_tools.GetFirst();
+          node;
+          node = node->GetNext() )
+    {
+        wxToolBarTool* const tool =
+            static_cast<wxToolBarTool*>(node->GetData());
+        if ( tool->m_item )
+        {
+            wxGTKDisconnectTool(tool->m_item, tool);
+            g_object_set_data(G_OBJECT(tool->m_item), "wx-toolbar-tool",
+                              nullptr);
+        }
+    }
+#endif // __WXGTK4__
+
 #ifndef __WXGTK3__
     if (m_tooltips) // always null if GTK >= 2.12
     {
