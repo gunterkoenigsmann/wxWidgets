@@ -327,7 +327,7 @@ element_get_accessible_parent(GtkAccessible* accessible)
         return GTK_ACCESSIBLE(g_object_ref(element->container));
 
     GtkWidget* const widget = GetElementWidget(element);
-    return widget ? GTK_ACCESSIBLE(g_object_ref(widget)) : nullptr;
+    return widget ? GTK_ACCESSIBLE(g_object_ref(G_OBJECT(widget))) : nullptr;
 }
 
 static GtkAccessible*

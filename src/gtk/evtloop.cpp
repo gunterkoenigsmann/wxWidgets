@@ -501,7 +501,7 @@ static void wxGTKSettleFrames()
         if ( !GDK_IS_FRAME_CLOCK(clock) )
             continue;
 
-        clocks.push_back(GDK_FRAME_CLOCK(g_object_ref(clock)));
+        clocks.push_back(GDK_FRAME_CLOCK(g_object_ref(G_OBJECT(clock))));
     }
 
     for ( size_t n = 0; n < clocks.size(); n++ )

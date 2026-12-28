@@ -91,36 +91,13 @@ jobs:
             gtk_version: 2
             use_xvfb: true
           # The name is used as the ccache key, which GitHub rejects if it
-          # contains a comma, so keep it free of punctuation. The port's
-          # status is tracked in docs/gtk/gtk4-status.md.
+          # contains a comma, so keep it free of punctuation.
           - name: Ubuntu 24.04 wxGTK 4 - WIP port
             runner: ubuntu-24.04
             gtk_version: 4
-            # Input simulation is deliberately *not* disabled here, although
-            # it was until #126. wxUIActionSimulator's X11 backend has had a
-            # working GTK4 branch since progress update 39, and leaving the
-            # flag on compiled out every test that synthesises input -- so the
-            # job reported "all tests passed" while measuring a suite two dozen
-            # cases smaller than the one the wxGTK 2 and 3 jobs run. The cases
-            # it now runs included some that failed when this was written;
-            # those were #82 and are fixed, so the suite is green here and the
-            # job blocks like every other one. A job that measures less than it
-            # appears to is worse than a job with known red tests in it.
+            # wxAccessible is implemented for GTK 4, so build it here.
             configure_flags: --enable-accessibility
-            # Still true: the port emits deprecation warnings, tracked in #78.
-            allow_warnings: true
             use_xvfb: true
-            # The GUI library and all the samples build now, and test_gui runs
-            # the whole suite, so this job no longer restricts itself to the
-            # console tests -- it builds and tests what every other job does.
-            #
-            # It also blocks like every other job now. continue-on-error was
-            # set here while nobody knew how the port behaved on a runner
-            # rather than on a developer's machine, to be removed "once it has
-            # been green for a while". It has: six consecutive green runs
-            # across two days, both suites complete, since #126 stopped the job
-            # compiling the input tests out and #82 fixed what that exposed.
-            # Nothing protects a green that cannot fail.
           - name: Ubuntu 26.04 wxGTK UTF-8
             runner: ubuntu-26.04
             configure_flags: --enable-utf8 --enable-utf8only --enable-monolithic

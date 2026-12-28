@@ -316,7 +316,7 @@ static GtkAccessible* wx_acc_child_get_accessible_parent(GtkAccessible* accessib
 
     GtkWidget* const widget = wxGTKAccImplGetWidget(child->m_impl);
 
-    return widget ? GTK_ACCESSIBLE(g_object_ref(widget)) : nullptr;
+    return widget ? GTK_ACCESSIBLE(g_object_ref(G_OBJECT(widget))) : nullptr;
 }
 
 static GtkAccessible* wx_acc_child_get_first_accessible_child(GtkAccessible*)
@@ -338,7 +338,7 @@ static GtkAccessible* wx_acc_child_get_next_accessible_sibling(GtkAccessible* ac
 
     wxGtkAccChild* const sibling = wxGTKAccImplFindChild(child->m_impl, next);
 
-    return sibling ? GTK_ACCESSIBLE(g_object_ref(sibling)) : nullptr;
+    return sibling ? GTK_ACCESSIBLE(g_object_ref(G_OBJECT(sibling))) : nullptr;
 }
 
 static gboolean wx_acc_child_get_bounds(GtkAccessible* accessible,
@@ -1013,7 +1013,7 @@ GtkAccessible* wxGTKPizzaGetFirstAccessibleChild(GtkWidget* widget)
 
     wxGtkAccChild* const child = impl->FindChild(1);
 
-    return child ? GTK_ACCESSIBLE(g_object_ref(child)) : nullptr;
+    return child ? GTK_ACCESSIBLE(g_object_ref(G_OBJECT(child))) : nullptr;
 }
 
 } // extern "C"

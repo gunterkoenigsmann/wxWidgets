@@ -477,8 +477,8 @@ void wxGLCanvasEGL::UpdateSubsurfacePosition()
     double dx = 0, dy = 0;
     gtk_native_get_surface_transform(native, &dx, &dy);
 
-    const int x = int(bounds.origin.x + dx);
-    const int y = int(bounds.origin.y + dy);
+    const int x = int(double(bounds.origin.x) + dx);
+    const int y = int(double(bounds.origin.y) + dy);
 #else
     // We need to position the subsurface at the canvas window position inside
     // its top level ancestor, so get it by computing the offset between the

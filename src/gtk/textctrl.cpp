@@ -243,7 +243,8 @@ static void wxGtkTextApplyTagsFromAttr(GtkWidget *text,
         // leaving the GdkRGBA-based "foreground-rgba".
         const GdkRGBA* const colFg = attr.GetTextColour().GTKGetRGBA();
         g_snprintf(buf, sizeof(buf), "WXFORECOLOR %f %f %f",
-                   colFg->red, colFg->green, colFg->blue);
+                   double(colFg->red), double(colFg->green),
+                   double(colFg->blue));
 #else
         const GdkColor *colFg = attr.GetTextColour().GetColor();
         g_snprintf(buf, sizeof(buf), "WXFORECOLOR %d %d %d",
@@ -270,7 +271,8 @@ static void wxGtkTextApplyTagsFromAttr(GtkWidget *text,
         // leaving the GdkRGBA-based "background-rgba".
         const GdkRGBA* const colBg = attr.GetBackgroundColour().GTKGetRGBA();
         g_snprintf(buf, sizeof(buf), "WXBACKCOLOR %f %f %f",
-                   colBg->red, colBg->green, colBg->blue);
+                   double(colBg->red), double(colBg->green),
+                   double(colBg->blue));
 #else
         const GdkColor *colBg = attr.GetBackgroundColour().GetColor();
         g_snprintf(buf, sizeof(buf), "WXBACKCOLOR %d %d %d",
@@ -1395,7 +1397,8 @@ private:
             return false;
 
         bool hasLetter = false;
-        for ( const char* p = word; *p; p = g_utf8_next_char(p) )
+        for ( const char* p = word; *p;
+              p = g_utf8_find_next_char(p, nullptr) )
         {
             const gunichar c = g_utf8_get_char(p);
             if ( g_unichar_isalpha(c) )
@@ -1479,13 +1482,13 @@ private:
             const gunichar c = g_utf8_get_char(p);
             if ( !g_unichar_isalpha(c) )
             {
-                p = g_utf8_next_char(p);
+                p = g_utf8_find_next_char(p, nullptr);
                 continue;
             }
 
             const char* const wordStart = p;
             while ( *p && IsWordChar(g_utf8_get_char(p), extraChars) )
-                p = g_utf8_next_char(p);
+                p = g_utf8_find_next_char(p, nullptr);
 
             wxGtkString word(g_strndup(wordStart, p - wordStart));
             if ( IsMisspelled(word) )
@@ -1663,7 +1666,7 @@ private:
 
         const char* end = at;
         while ( *end && IsWordChar(g_utf8_get_char(end), extraChars) )
-            end = g_utf8_next_char(end);
+            end = g_utf8_find_next_char(end, nullptr);
 
         if ( start == end )
             return false;

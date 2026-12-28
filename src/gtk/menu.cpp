@@ -1869,7 +1869,7 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
 
     // A handler of the events sent below may destroy the window.
     const wxWeakRef<wxWindow> winAlive(win);
-    g_object_ref(parent);
+    g_object_ref(G_OBJECT(parent));
 
     SetupBitmaps(win);
     GTKInstallActions(parent);
@@ -1929,7 +1929,7 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
                      G_CALLBACK(wx_menu_popover_unmap), &data);
 
     GtkWidget* const popover = m_popover;
-    g_object_ref(popover);
+    g_object_ref(G_OBJECT(popover));
 
     gtk_popover_popup(GTK_POPOVER(m_popover));
 

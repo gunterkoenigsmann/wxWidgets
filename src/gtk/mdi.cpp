@@ -476,7 +476,7 @@ void wxMDIClientWindow::AddChildGTK(wxWindowGTK* child)
 
     GtkWidget *label_widget = gtk_label_new( s.mbc_str() );
 #ifdef __WXGTK4__
-    g_object_set(label_widget, "xalign", 0.0f, nullptr);
+    g_object_set(label_widget, "xalign", 0.0, nullptr);
 #else
     wxGCC_WARNING_SUPPRESS(deprecated-declarations)
     gtk_misc_set_alignment( GTK_MISC(label_widget), 0.0, 0.5 );

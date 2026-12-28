@@ -1967,7 +1967,7 @@ static int GetScrollbarWidth()
     // already accounted for, which is both simpler and more trustworthy than
     // reconstructing the sum by hand.
     GtkWidget* const sb = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, nullptr);
-    g_object_ref_sink(sb);
+    g_object_ref_sink(G_OBJECT(sb));
     gtk_widget_measure(sb, GTK_ORIENTATION_HORIZONTAL, -1,
                        &width, nullptr, nullptr, nullptr);
     g_object_unref(sb);

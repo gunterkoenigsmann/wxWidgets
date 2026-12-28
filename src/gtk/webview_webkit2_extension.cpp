@@ -11,7 +11,11 @@
 
 #ifdef __WXGTK4__
 
+// The extension's own header pulls in GTK, and with it graphene, whose inline
+// functions mix float and double.
+wxGCC_WARNING_SUPPRESS(double-promotion)
 #include <webkit/webkit-web-process-extension.h>
+wxGCC_WARNING_RESTORE(double-promotion)
 
 // The WebKitDOM bindings used below were removed wholesale from the GTK4
 // version of the API without a direct replacement: the supported way to

@@ -403,7 +403,7 @@ wxSize wxNotebook::CalcSizeFromPage(const wxSize& sizePage) const
         const int pageSize = 200;
 
         GtkWidget* const nb = gtk_notebook_new();
-        g_object_ref_sink(nb);
+        g_object_ref_sink(G_OBJECT(nb));
 
         gtk_notebook_set_tab_pos(GTK_NOTEBOOK(nb),
             gtk_notebook_get_tab_pos(GTK_NOTEBOOK(m_widget)));

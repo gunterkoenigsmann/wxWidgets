@@ -1099,7 +1099,7 @@ TEST_CASE_METHOD(WindowTestCase, "Window::ScrolledWindowNoKineticGlide",
     // The control: a plain GtkScrolledWindow does glide, so the walk below
     // finds the controllers it is looking for.
     GtkWidget* const native = gtk_scrolled_window_new();
-    g_object_ref_sink(native);
+    g_object_ref_sink(G_OBJECT(native));
     CountKineticScrollControllers(native, &kinetic, &total);
     g_object_unref(native);
     REQUIRE( total > 0 );
@@ -2992,7 +2992,7 @@ TEST_CASE("Window::AccessibleElements", "[window][accessibility]")
     CHECK( children[1] == GTK_ACCESSIBLE(button->GetHandle()) );
 
     // An element GTK still holds on to answers harmlessly once removed.
-    g_object_ref(first);
+    g_object_ref(G_OBJECT(first));
     wxPrivate::SetAccessibleElements(win.get(), {});
 
     children = GetAccessibleChildren(win.get());

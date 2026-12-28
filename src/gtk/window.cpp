@@ -9078,7 +9078,8 @@ void wxWindowGTK::Update()
             // the window may well be on its way out -- this is called from
             // teardown paths -- in which case the clock would be destroyed
             // under it.
-            wxGtkObject<GdkFrameClock> keepAlive(GDK_FRAME_CLOCK(g_object_ref(clock)));
+            wxGtkObject<GdkFrameClock>
+                keepAlive(GDK_FRAME_CLOCK(g_object_ref(G_OBJECT(clock))));
 
             const gint64 frame = gdk_frame_clock_get_frame_counter(clock);
             const gint64 deadline = g_get_monotonic_time() + 500000; // 0.5s

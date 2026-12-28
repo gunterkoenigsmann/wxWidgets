@@ -465,7 +465,7 @@ struct wxGTKScratchWidget
 GtkWidget* wxGTKCreateRadioButton()
 {
     GtkWidget* const leader = gtk_check_button_new();
-    g_object_ref_sink(leader);
+    g_object_ref_sink(G_OBJECT(leader));
 
     GtkWidget* const radio = gtk_check_button_new();
     gtk_check_button_set_group(GTK_CHECK_BUTTON(radio), GTK_CHECK_BUTTON(leader));
@@ -479,7 +479,7 @@ GtkWidget* wxGTKCreateRadioButton()
 GtkWidget* wxGTKCreateListRow()
 {
     GtkWidget* const list = gtk_list_box_new();
-    g_object_ref_sink(list);
+    g_object_ref_sink(G_OBJECT(list));
 
     GtkWidget* const row = gtk_list_box_row_new();
     gtk_list_box_append(GTK_LIST_BOX(list), row);

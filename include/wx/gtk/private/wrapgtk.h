@@ -12,7 +12,10 @@
 
 wxGCC_WARNING_SUPPRESS(deprecated-declarations)
 wxGCC_WARNING_SUPPRESS(parentheses)
+// GTK4 includes graphene, whose inline functions mix float and double.
+wxGCC_WARNING_SUPPRESS(double-promotion)
 #include <gtk/gtk.h>
+wxGCC_WARNING_RESTORE(double-promotion)
 wxGCC_WARNING_RESTORE(parentheses)
 wxGCC_WARNING_RESTORE(deprecated-declarations)
 

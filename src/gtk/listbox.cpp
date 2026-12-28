@@ -1113,7 +1113,7 @@ void wxListBox::SetString(unsigned int n, const wxString& label)
     guint storePos = 0;
     if ( g_list_store_find(m_store, entry, &storePos) )
     {
-        wxGtkObject<GObject> keepAlive(G_OBJECT(g_object_ref(entry)));
+        wxGtkObject<GObject> keepAlive(g_object_ref(G_OBJECT(entry)));
         gpointer item = entry;
         g_list_store_splice(m_store, storePos, 1, &item, 1);
     }
