@@ -246,6 +246,37 @@ TEST_CASE("EnterLeaveEvents::Destroyed", "[wxEvent][enter-leave]")
     CHECK( leavesAfter == 0 );
 }
 
+TEST_CASE("EnterLeaveEvents::AfterNativeClick", "[wxEvent][enter-leave]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+    auto panel = make_unique<wxPanel>(parent, wxID_ANY,
+                                      wxPoint(0, 0), wxSize(200, 200));
+    auto button = make_unique<wxButton>(parent, wxID_ANY, "button",
+                                        wxPoint(250, 50));
+
+    EventCounter clicked(button.get(), wxEVT_BUTTON);
+    EventCounter enter(panel.get(), wxEVT_ENTER_WINDOW);
+    WaitForPaint waitForPaint(panel.get());
+    waitForPaint.YieldUntilPainted();
+
+    wxUIActionSimulator sim;
+    sim.MouseMove(button->GetScreenPosition() + wxPoint(5, 5));
+    YieldForAWhile();
+    sim.MouseClick();
+
+    // The control: the button, a native widget, did take the click.
+    REQUIRE( WaitFor("click", [&]() { return clicked.GetCount() > 0; }) );
+    enter.Clear();
+
+    // Straight from the button into the panel, so that GTK reports entering
+    // the panel before any motion over it.
+    sim.MouseMove(panel->GetScreenPosition() + wxPoint(100, 100));
+    CHECK( WaitFor("enter", [&]() { return enter.GetCount() > 0; }) );
+}
+
 #endif // __WXGTK__
 
 #endif // wxUSE_UIACTIONSIMULATOR

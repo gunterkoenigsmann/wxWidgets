@@ -4345,6 +4345,25 @@ wx_gtk_button_pressed_callback(GtkGestureClick* gesture,
     DeliverHeldRelease();
 }
 
+// Every release in a toplevel passes through this on its way to its target,
+// including the ones a native widget then takes, which the gesture of a wx
+// window never sees. Otherwise the button would stay down as far as wx knows
+// until the next motion, and the crossing events coming before that motion
+// would be dropped as happening during a drag.
+static gboolean
+wx_gtk_release_tracker(GtkEventControllerLegacy*, GdkEvent* gdk_event,
+                       gpointer)
+{
+    if ( gdk_event_get_event_type(gdk_event) == GDK_BUTTON_RELEASE )
+    {
+        const int button = int(gdk_button_event_get_button(gdk_event));
+        gs_buttonState =
+            GdkModifierType(gs_buttonState & ~wxGTKButtonMaskFor(button));
+    }
+
+    return GDK_EVENT_PROPAGATE;
+}
+
 static void
 wx_gtk_button_released_callback(GtkGestureClick* gesture,
                                 int WXUNUSED(nPress), double x, double y,
@@ -5624,6 +5643,15 @@ void wxWindowGTK::PostCreation()
     // client area, not a window in its own right, and the styling has to reach
     // it.
     g_object_set_data(G_OBJECT(m_widget), wxGTK_WINDOW_WIDGET_DATA, this);
+
+    if ( GTK_IS_NATIVE(m_widget) )
+    {
+        GtkEventController* const tracker = gtk_event_controller_legacy_new();
+        gtk_event_controller_set_propagation_phase(tracker, GTK_PHASE_CAPTURE);
+        g_signal_connect(tracker, "event",
+                         G_CALLBACK(wx_gtk_release_tracker), nullptr);
+        gtk_widget_add_controller(m_widget, tracker);
+    }
 #endif
 
     SetLayoutDirection(wxLayout_Default);
