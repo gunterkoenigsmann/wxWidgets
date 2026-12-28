@@ -2583,11 +2583,10 @@ wxTextCtrl::HitTest(const wxPoint& pt, long *pos) const
             y = int(ptInText.y);
         }
 
-#if GTK_CHECK_VERSION(4,4,0)
         // The rectangle's top is where the line starts vertically: GtkText
         // centres its one line in whatever height it is given, and Pango only
         // finds a character for a point inside that line.
-        if ( GTK_IS_TEXT(textWidget) && gtk_check_version(4,4,0) == nullptr )
+        if ( GTK_IS_TEXT(textWidget) )
         {
             graphene_rect_t strong;
             gtk_text_compute_cursor_extents(GTK_TEXT(textWidget), 0,
@@ -2596,7 +2595,6 @@ wxTextCtrl::HitTest(const wxPoint& pt, long *pos) const
             x -= int(strong.origin.x);
             y -= int(strong.origin.y);
         }
-#endif // GTK_CHECK_VERSION(4,4,0)
 
         // And scale the coordinates for Pango.
         x *= PANGO_SCALE;

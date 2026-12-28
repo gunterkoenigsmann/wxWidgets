@@ -58,9 +58,7 @@ GtkWidget* wxGtkAnimationWidgetNew()
 {
 #ifdef __WXGTK4__
     GtkWidget* const widget = gtk_picture_new();
-#if GTK_CHECK_VERSION(4,8,0)
     gtk_picture_set_content_fit(GTK_PICTURE(widget), GTK_CONTENT_FIT_SCALE_DOWN);
-#endif
     return widget;
 #else
     return gtk_image_new();

@@ -3111,8 +3111,7 @@ wx_gtk_scroll_callback(GtkEventControllerScroll* controller,
     event.m_linesPerAction = 3;
     event.m_columnsPerAction = 3;
 
-#if GTK_CHECK_VERSION(4,8,0)
-    // GTK 4.8 started saying what unit the deltas are in, and the two are not
+    // GTK says what unit the deltas are in, and the two are not
     // interchangeable: a wheel reports detents, where 1.0 is one click, but a
     // touchpad reports "surface logical pixels to scroll directly on screen",
     // where 1.0 is one pixel.
@@ -3125,8 +3124,7 @@ wx_gtk_scroll_callback(GtkEventControllerScroll* controller,
     // One detent scrolls m_linesPerAction lines vertically and
     // m_columnsPerAction columns horizontally, so that much text is what a
     // detent is worth in pixels on each axis.
-    if ( gtk_check_version(4,8,0) == nullptr &&
-            gdk_scroll_event_get_unit(gdk_event) == GDK_SCROLL_UNIT_SURFACE )
+    if ( gdk_scroll_event_get_unit(gdk_event) == GDK_SCROLL_UNIT_SURFACE )
     {
         // A zero char size would be a degenerate font: leave the delta alone
         // rather than divide by zero.
@@ -3136,7 +3134,6 @@ wx_gtk_scroll_callback(GtkEventControllerScroll* controller,
         if ( const int charHeight = win->GetCharHeight() )
             delta_y /= double(event.m_linesPerAction) * charHeight;
     }
-#endif // GTK_CHECK_VERSION(4,8,0)
 
     wxGtkScrollbar* const range_h = win->m_scrollBar[wxWindow::ScrollDir_Horz];
     wxGtkScrollbar* const range_v = win->m_scrollBar[wxWindow::ScrollDir_Vert];
