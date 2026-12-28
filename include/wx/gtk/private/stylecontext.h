@@ -139,6 +139,10 @@ bool wxGTKLookupThemeColour(GtkWidget* widget, const char* name, wxColour& color
 // Either pointer may be null if only the other is wanted.
 void wxGTKGetStyleMetrics(GtkWidget* widget, GtkBorder* padding, GtkBorder* border);
 
+// Installs the CSS wxGTKGetStyleMetrics() relies on, if it is not installed
+// yet. It needs a display, and must be done before anything is drawn on it.
+void wxGTKInstallStyleMetricProvider();
+
 // The widget a wxWindow with a themed border (wxBORDER_THEME, SUNKEN or
 // RAISED) takes its border from: a scrolled window showing its frame, which
 // is the native widget closest to a generic window. Entries have rounded

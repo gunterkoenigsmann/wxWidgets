@@ -744,7 +744,11 @@ static const char* const gs_metricClass[] =
     "wx-measure-no-border-bottom",
 };
 
-static void EnsureStyleMetricProvider()
+// Called from wxApp::Initialize() as well as on use: a provider added to the
+// display makes GTK restyle every widget on it, and the first use is usually
+// during a paint, where GTK then frees the style of a widget it is still
+// drawing.
+void wxGTKInstallStyleMetricProvider()
 {
     static bool s_done = false;
     if (s_done)
@@ -812,7 +816,7 @@ void wxGTKGetStyleMetrics(GtkWidget* widget, GtkBorder* padding, GtkBorder* bord
     if (widget == nullptr)
         return;
 
-    EnsureStyleMetricProvider();
+    wxGTKInstallStyleMetricProvider();
 
     GtkBorder* const parts[] = { padding, border };
     for (int p = 0; p < 2; p++)

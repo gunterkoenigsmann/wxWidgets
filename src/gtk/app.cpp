@@ -29,6 +29,9 @@
 #include "wx/gtk/private.h"
 #include "wx/gtk/private/log.h"
 #include "wx/gtk/private/threads.h"
+#ifdef __WXGTK4__
+    #include "wx/gtk/private/stylecontext.h"
+#endif
 
 #ifdef __WXGTK3__
     #include "wx/gtk/private/wayland.h"
@@ -654,6 +657,11 @@ bool wxApp::Initialize(int& argc_, wxChar **argv_)
 
     // make sure GtkWidget type is loaded, signal emission hooks need it
     g_type_class_ref(widgetType);
+
+#ifdef __WXGTK4__
+    // Now, while there is nothing to restyle: see the function.
+    wxGTKInstallStyleMetricProvider();
+#endif
 
 #ifndef __WXGTK4__
     // focus in/out hooks used for generating wxEVT_ACTIVATE_APP
