@@ -257,28 +257,29 @@ static bool HasClientDecor(GtkWidget* widget)
     if (!gtk_window_get_decorated(GTK_WINDOW(widget)))
         return false;
 
+#ifdef __WXGTK4__
     GdkDisplay* display = gtk_widget_get_display(widget);
     if (wxGTKImpl::IsX11(display))
         return false;
 
-#ifdef __WXGTK4__
     // gdk_wayland_display_prefers_ssd() is gone under GTK4, and nothing
     // replaces it: whether the compositor takes over the decorations is
     // negotiated internally by the xdg-decoration protocol and not exposed.
     // Assuming client-side decorations matches GTK4's own default and what
     // every mainstream Wayland compositor actually does.
     return true;
-#else
+#else // !__WXGTK4__
     // Contrary to the annotation in the header, this function has become
     // available only in 3.22.25 and not 3.22.0.
 #if defined(GDK_WINDOWING_WAYLAND) && GTK_CHECK_VERSION(3,22,25)
+    GdkDisplay* display = gtk_widget_get_display(widget);
     if (wxGTKImpl::IsWayland(display))
     {
         if (gtk_check_version(3, 22, 25) == nullptr)
             return !gdk_wayland_display_prefers_ssd(display);
     }
 #endif
-    return true;
+    return g_strcmp0(getenv("GTK_CSD"), "1") == 0;
 #endif // __WXGTK4__/!__WXGTK4__
 }
 #else

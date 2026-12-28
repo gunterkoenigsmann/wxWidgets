@@ -2518,9 +2518,9 @@ void wxPizza::move(GtkWidget* widget, int x, int y, int width, int height)
 void wxPizza::size_allocate_child(
     GtkWidget* child, int x, int y, int width, int height, int parent_width)
 {
+#ifdef __WXGTK4__
     if (width <= 0 || height <= 0)
     {
-#ifdef __WXGTK4__
         // Returning without allocating leaves GTK4 believing the child still
         // needs one, while gtk_widget_get_width() goes on reporting whatever
         // it was given last time. pizza_snapshot() then sees a child with a
@@ -2538,9 +2538,18 @@ void wxPizza::size_allocate_child(
         empty.width = 0;
         empty.height = 0;
         gtk_widget_size_allocate(child, &empty, -1);
-#endif // __WXGTK4__
         return;
     }
+#else // !__WXGTK4__
+    // GTK does not allow zero size allocation, so in that case avoid
+    // the size-allocate and use child visibility to hide the widget
+    const gboolean isVisible = gtk_widget_get_child_visible(child);
+    const gboolean shouldBeVisible = width > 0 && height > 0;
+    if (isVisible != shouldBeVisible)
+         gtk_widget_set_child_visible(child, shouldBeVisible);
+    if (!shouldBeVisible)
+        return;
+#endif // __WXGTK4__/!__WXGTK4__
 
     GtkAllocation child_alloc;
     // note that child positions do not take border into account, they need to
