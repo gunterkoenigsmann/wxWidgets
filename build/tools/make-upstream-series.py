@@ -51,6 +51,9 @@ import re
 # What the CI jobs run, kept with them so the step can be dropped whole.
 CI_RUNS = (
     "build/tools/before_install.sh",
+    "build/tools/gtk4-a11y-virtual-child.c",
+    "build/tools/gtk4-a11y-wx-bridge.cpp",
+    "build/tools/gtk4-clipboard-reclaim.c",
     "build/tools/check-gtk-min-versions.py",
     "build/tools/gtk4-invariants.c",
     "misc/scripts/check_configure.sh",

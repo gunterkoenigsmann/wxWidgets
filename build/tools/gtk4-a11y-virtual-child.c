@@ -21,8 +21,7 @@
  * It also reports two things that are properties of the GTK in use rather than
  * of the design, and so are printed rather than asserted: which of the two
  * tree-walking vfuncs GTK actually calls, and an unbalanced unref in
- * gtk_accessible_update_next_accessible_sibling(). Both are explained in
- * docs/gtk/gtk4-accessibility.md.
+ * gtk_accessible_update_next_accessible_sibling().
  *
  * Build and run (no accessibility bus needed -- GTK_A11Y=test keeps everything
  * in process, which is also what makes this shape testable in CI):

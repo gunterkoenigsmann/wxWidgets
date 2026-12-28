@@ -394,8 +394,7 @@ jobs:
           # widget tree shape, style resolution, widget ownership. A GTK
           # upgrade can change these silently -- the symptom is wrong metrics,
           # not a crash -- so check them explicitly. Needs only GTK, not libwx,
-          # so it runs regardless of how far the port currently builds.
-          # See docs/gtk/gtk4-stylecontext-design.md.
+          # so it runs before the library is built.
           # XTest is optional: it enables the gesture-semantics checks, which
           # need real injected clicks. Without it those are simply not built,
           # and without a usable display they report SKIP rather than failing.
@@ -443,9 +442,9 @@ jobs:
           # a GTK upgrade that changed any of them would leave wxAccessible
           # quietly describing nothing, or describing it wrongly, with the
           # suite still green. These need only GTK, so they run before the
-          # library is built. See docs/gtk/gtk4-accessibility.md.
+          # library is built.
           gcc -o /tmp/gtk4-a11y-virtual-child \
-              docs/gtk/probes/gtk4-a11y-virtual-child.c \
+              build/tools/gtk4-a11y-virtual-child.c \
               $(pkg-config --cflags --libs gtk4)
           GTK_A11Y=test xvfb-run -a /tmp/gtk4-a11y-virtual-child
 
@@ -455,7 +454,7 @@ jobs:
           # that, the deferral becomes unnecessary rather than wrong, but the
           # other three orderings must stay reliable.
           gcc -o /tmp/gtk4-clipboard-reclaim \
-              docs/gtk/probes/gtk4-clipboard-reclaim.c \
+              build/tools/gtk4-clipboard-reclaim.c \
               $(pkg-config --cflags --libs gtk4)
           xvfb-run -a /tmp/gtk4-clipboard-reclaim
 
@@ -480,10 +479,9 @@ jobs:
           # The end-to-end check: a wxAccessible's name, role, states, bounds
           # and child tree, and a real wxGrid's twelve cells and headers,
           # read back out of GTK. Unlike the two probes above this needs the
-          # library, and an accessibility-enabled one, so it cannot live in
-          # tests/ -- wx-config does not name GTK's include paths.
+          # library, and an accessibility-enabled one.
           g++ -o /tmp/gtk4-a11y-wx-bridge \
-              docs/gtk/probes/gtk4-a11y-wx-bridge.cpp \
+              build/tools/gtk4-a11y-wx-bridge.cpp \
               $(./wx-config --cxxflags --libs core,base) \
               $(pkg-config --cflags --libs gtk4)
           GTK_A11Y=test LD_LIBRARY_PATH=$(pwd)/lib \

@@ -4822,7 +4822,7 @@ to push, and the only moments it knows something changed are the
 
 Three things had to be true for any of it to work, since most of what a
 `wxAccessible` describes has no window of its own.
-`docs/gtk/probes/gtk4-a11y-virtual-child.c` settles them: a plain `GObject` can
+`build/tools/gtk4-a11y-virtual-child.c` settles them: a plain `GObject` can
 implement `GtkAccessible` and carry a role, properties and states pushed to it
 read back, and a widget can name a non-widget as its first accessible child.
 
@@ -4843,7 +4843,7 @@ reference on the accessible parent, which with stock widgets and no wx involved
 is enough to finalize it. The probe reproduces it.
 
 What works now, verified end to end by
-`docs/gtk/probes/gtk4-a11y-wx-bridge.cpp` against a real wxGrid: name,
+`build/tools/gtk4-a11y-wx-bridge.cpp` against a real wxGrid: name,
 description, keyboard shortcut, states, bounds, the child tree, and which child
 has the focus, all reaching GTK's accessibility tree. A three-by-two wxGrid
 exposes its twelve cells and headers, each with its label -- "Column A: hello",
@@ -4882,7 +4882,7 @@ ends up, one turn of the main loop later, with an empty clipboard.
 then it is gone: `gdk_clipboard_is_local()` goes back to false and
 `gdk_clipboard_get_formats()` reports nothing.
 
-`docs/gtk/probes/gtk4-clipboard-reclaim.c` takes wx out of it entirely and
+`build/tools/gtk4-clipboard-reclaim.c` takes wx out of it entirely and
 tries the four orderings against GDK directly, ten times each:
 
 | sequence | clipboard kept |
