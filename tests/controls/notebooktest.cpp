@@ -403,9 +403,41 @@ TEST_CASE("wxNotebook::HitTestTabs", "[notebook][gtk]")
         CHECK( (flags & wxBK_HITTEST_ONLABEL) != 0 );
     }
 
+    // Both far corners of the page, which lie on the page whatever side the
+    // tabs are on, and whatever size the theme gives them.
+    graphene_rect_t page = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+    REQUIRE( gtk_widget_compute_bounds(nb->GetCurrentPage()->GetHandle(),
+                                       GTK_WIDGET(widget), &page) );
+    const int left = int(page.origin.x) + 2;
+    const int top = int(page.origin.y) + 2;
+    const int right = int(page.origin.x + page.size.width) - 3;
+    const int bottom = int(page.origin.y + page.size.height) - 3;
+    for ( const wxPoint& pt : { wxPoint(left, top), wxPoint(right, bottom) } )
+    {
+        INFO("Page point (" << pt.x << "," << pt.y << ")");
+
+        long flags = 0;
+        CHECK( nb->HitTest(pt, &flags) == wxNOT_FOUND );
+        CHECK( (flags & wxBK_HITTEST_ONPAGE) != 0 );
+    }
+
+    // And a point which is on neither a tab nor the page: the notebook's
+    // corner on the tabs' side, past the last tab.
+    const int nbWidth = nb->GetSize().x;
+    const int nbHeight = nb->GetSize().y;
+    wxPoint outside;
+    switch ( style )
+    {
+        case wxBK_TOP:    outside = wxPoint(nbWidth - 3, 2); break;
+        case wxBK_BOTTOM: outside = wxPoint(nbWidth - 3, nbHeight - 3); break;
+        case wxBK_LEFT:   outside = wxPoint(2, nbHeight - 3); break;
+        case wxBK_RIGHT:  outside = wxPoint(nbWidth - 3, nbHeight - 3); break;
+    }
+
+    INFO("Outside point (" << outside.x << "," << outside.y << ")");
     long flags = 0;
-    CHECK( nb->HitTest(wxPoint(200, 150), &flags) == wxNOT_FOUND );
-    CHECK( (flags & wxBK_HITTEST_ONPAGE) != 0 );
+    CHECK( nb->HitTest(outside, &flags) == wxNOT_FOUND );
+    CHECK( flags == wxBK_HITTEST_NOWHERE );
 }
 
 #endif // __WXGTK4__

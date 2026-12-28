@@ -796,6 +796,12 @@ int wxNotebook::HitTest(const wxPoint& pt, long *flags) const
     {
         *flags = wxBK_HITTEST_NOWHERE;
         wxWindowBase * page = GetCurrentPage();
+#ifdef __WXGTK4__
+        // A page's position is relative to the stack GtkNotebook keeps its
+        // pages in, not to the notebook, so ask GTK where the page is.
+        if ( page && IsPointInsideTabWidget(pt, page->GetHandle(), m_widget) )
+            *flags |= wxBK_HITTEST_ONPAGE;
+#else
         if ( page )
         {
             // rect origin is in notebook's parent coordinates
@@ -808,6 +814,7 @@ int wxNotebook::HitTest(const wxPoint& pt, long *flags) const
             if ( rect.Contains( pt ) )
                 *flags |= wxBK_HITTEST_ONPAGE;
         }
+#endif // __WXGTK4__/!__WXGTK4__
     }
 
     return wxNOT_FOUND;
