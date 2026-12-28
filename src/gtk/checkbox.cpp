@@ -153,7 +153,7 @@ bool wxCheckBox::Create(wxWindow *parent,
 
         m_widgetLabel = gtk_label_new("");
 #ifdef __WXGTK4__
-        g_object_set(m_widgetLabel, "xalign", 0.0f, nullptr);
+        g_object_set(m_widgetLabel, "xalign", 0.0, nullptr);
 #else
         wxGCC_WARNING_SUPPRESS(deprecated-declarations)
         gtk_misc_set_alignment(GTK_MISC(m_widgetLabel), 0.0, 0.5);

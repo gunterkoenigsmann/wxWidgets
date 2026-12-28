@@ -230,8 +230,8 @@ static GtkWidget* wxGTKFindNodeDeep(GtkWidget* widget, const char* name)
 //
 // GTK4 deprecates gtk_render_background()/gtk_render_frame() in favour of
 // snapshotting a widget and running the GskRenderNode through
-// gsk_render_node_draw(). That reproduces them byte for byte -- measured, see
-// docs/gtk/probes/gtk4-renderer-snapshot.c -- but only when three things hold
+// gsk_render_node_draw(). That reproduces them byte for byte -- measured with
+// GTK 4.14.5 -- but only when three things hold
 // at once, and each of them fails silently by producing a null node, which
 // draws nothing:
 //
@@ -321,9 +321,7 @@ static GdkWindow* wxGetGTKDrawable(wxDC& dc)
 // GTK4 removed gtk_render_background(), gtk_render_frame() and everything that
 // fed them: a GtkStyleContext can no longer be asked to paint. What replaces
 // them is asking a real widget for its render node, and the conditions for
-// that are exact and were measured rather than guessed
-// (docs/gtk/probes/gtk4-snapshot-mapped-vs-allocated.c and
-// gtk4-renderer-scratch-in-paint.c):
+// that are exact and were measured rather than guessed:
 //
 //   * the widget must have a current allocation -- gtk_widget_allocate() gives
 //     it one, which is what any layout manager does;
@@ -467,7 +465,7 @@ struct wxGTKScratchWidget
 GtkWidget* wxGTKCreateRadioButton()
 {
     GtkWidget* const leader = gtk_check_button_new();
-    g_object_ref_sink(leader);
+    g_object_ref_sink(G_OBJECT(leader));
 
     GtkWidget* const radio = gtk_check_button_new();
     gtk_check_button_set_group(GTK_CHECK_BUTTON(radio), GTK_CHECK_BUTTON(leader));
@@ -481,7 +479,7 @@ GtkWidget* wxGTKCreateRadioButton()
 GtkWidget* wxGTKCreateListRow()
 {
     GtkWidget* const list = gtk_list_box_new();
-    g_object_ref_sink(list);
+    g_object_ref_sink(G_OBJECT(list));
 
     GtkWidget* const row = gtk_list_box_row_new();
     gtk_list_box_append(GTK_LIST_BOX(list), row);
@@ -647,8 +645,7 @@ wxRendererGTK::DrawHeaderButton(wxWindow *win,
     if (params)
     {
         // gtk_widget_get_color() is the non-deprecated equivalent of
-        // gtk_style_context_get_color(), and gives the identical value --
-        // measured in docs/gtk/probes/gtk4-style-query-replacements.c.
+        // gtk_style_context_get_color(), and gives the identical value.
         if ( GtkWidget* const w = s_header.GetFor(win) )
         {
             GdkRGBA rgba;
@@ -1052,8 +1049,7 @@ wxRendererGTK::DrawDropArrow(wxWindow* win,
 
     // The style context was only ever consulted here for the foreground
     // colour. gtk_widget_get_color() is the non-deprecated equivalent and
-    // gives the identical value -- measured in
-    // docs/gtk/probes/gtk4-style-query-replacements.c.
+    // gives the identical value.
     static wxGTKScratchWidget s_arrowButton(gtk_button_new);
 
     GtkIconTheme* const theme =

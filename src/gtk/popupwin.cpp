@@ -408,7 +408,7 @@ void wxPopupWindow::GTKUpdatePointingTo()
     // lands the popup's top-left corner where it was asked to go -- and, since
     // the popover is wider than its content by its own padding on each side,
     // using the content width here cancels that padding out rather than
-    // needing it to be measured. See docs/gtk/probes/gtk4-popover-placement.c.
+    // needing it to be measured.
     // Vertically nothing cancels out: the top edge which lands on the
     // rectangle is the popover's own, and its content starts below that by
     // however much the popover keeps for itself. Measured on plain GTK, a

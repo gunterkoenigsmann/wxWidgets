@@ -203,7 +203,7 @@ TEST_CASE("wxMDIParentFrame::ShowFullScreen", "[tlw][mdi][fullscreen]")
 // once per page and carrying on.
 //
 // The check is on GTK's log because that complaint is the only thing said
-// about it: wx reports the same either way, and nothing crashes. See #255.
+// about it: wx reports the same either way, and nothing crashes.
 TEST_CASE("wxMDIChildFrame::DestroyRemovesThePage", "[mdi][gtk]")
 {
     const unsigned before = wxTestGetGTKLogCount();

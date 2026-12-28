@@ -30,7 +30,7 @@
 #include "waitfor.h"
 
 #ifdef __WXGTK4__
-    #include <gtk/gtk.h>
+    #include "wx/gtk/private/wrapgtk.h"
 #endif
 
 #include <stdarg.h>

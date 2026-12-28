@@ -6,9 +6,9 @@
  * wxAccessible::NotifyEvent(), and then reads back what GTK4 believes -- role,
  * label, the walk from the widget to its accessible children, and the bounds.
  *
- * It lives here rather than in tests/ because it has to include both wx and
- * GTK headers, and "wx-config --cxxflags" does not name GTK's include paths:
- * they are private to the library build.
+ * It is a program of its own rather than a test in tests/ because it needs
+ * GTK_A11Y=test, which GTK only reads when it is initialised, and with which
+ * no accessibility bus is involved.
  *
  * Build against an accessibility-enabled wxGTK4 build and run it headless:
  *
@@ -133,8 +133,7 @@ private:
         GtkAccessible* const self = GTK_ACCESSIBLE(widget);
 
         // Not the role itself: GTK will not let it be changed once the widget
-        // has an AT context, which a wx window already has by now. See
-        // docs/gtk/gtk4-accessibility.md.
+        // has an AT context, which a wx window already has by now.
         char* mismatch = gtk_test_accessible_check_property(
             self, GTK_ACCESSIBLE_PROPERTY_ROLE_DESCRIPTION, "grid");
         Check(mismatch == nullptr, "the window's role reached GTK, as a description");

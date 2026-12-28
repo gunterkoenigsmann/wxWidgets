@@ -26,7 +26,7 @@ class wxMenu;
 //
 // This talks the protocol itself rather than through libayatana-appindicator,
 // which exists only as a GTK+ 3 build and would put libgtk-3 in the same
-// process as libgtk-4 -- see #198, where that broke a real application.
+// process as libgtk-4, which GTK does not support.
 class wxStatusNotifierItem
 {
 public:

@@ -39,7 +39,7 @@ what a `wxAccessible` describes -- a grid cell, a list item, a range of text --
 has no window of its own, and GTK4's accessibility documentation talks about
 widgets almost exclusively.
 
-`docs/gtk/probes/gtk4-a11y-virtual-child.c` is a standalone program that answers
+`build/tools/gtk4-a11y-virtual-child.c` is a standalone program that answers
 them. Build it with `cc -o probe gtk4-a11y-virtual-child.c $(pkg-config --cflags
 --libs gtk4)` and run it as `GTK_A11Y=test ./probe`; on GTK 4.14.5 all seven
 checks pass:
@@ -265,7 +265,7 @@ Two limitations are GTK's rather than wx's:
 
 ## Testing
 
-`docs/gtk/probes/gtk4-a11y-wx-bridge.cpp` checks the translation end to end
+`build/tools/gtk4-a11y-wx-bridge.cpp` checks the translation end to end
 against a build with accessibility enabled: that a `wxAccessible`'s name and
 role reach the widget, that its child ids become accessible children in the
 right order, that bounds arrive in the right coordinate space, that the widget

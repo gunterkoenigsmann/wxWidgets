@@ -145,8 +145,7 @@ static wxMenu* GetRootParentMenu(wxMenu* menu)
 // GMenuModel describes the structure, GActions carry the behaviour and
 // GtkPopoverMenu/GtkPopoverMenuBar are views rendering a model. There are no
 // per-item widgets at all, so this is a rewrite of the backend rather than a
-// translation of it. See docs/gtk/gtk4-phase-menu-design.md for the design and
-// docs/gtk/probes/gtk4-menu-actions.c for the probe it is based on.
+// translation of it.
 
 #include <string.h>
 
@@ -439,8 +438,7 @@ void wxMenuBar::GTKRebuildModel()
             // handle this item" -- and refusing it costs more than the grey:
             // the label is dropped from the bar altogether, and the menus
             // after it come out in the wrong order, because the tracker's
-            // bookkeeping does not survive an item it would not take. See
-            // #253.
+            // bookkeeping does not survive an item it would not take.
             //
             // So this is a trade rather than a fix for everything: the title
             // is in its place and opens on to nothing, where GTK+ 3 greys it
@@ -1871,7 +1869,7 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
 
     // A handler of the events sent below may destroy the window.
     const wxWeakRef<wxWindow> winAlive(win);
-    g_object_ref(parent);
+    g_object_ref(G_OBJECT(parent));
 
     SetupBitmaps(win);
     GTKInstallActions(parent);
@@ -1931,7 +1929,7 @@ bool wxMenu::GTKShowPopup(wxWindow* win, int x, int y)
                      G_CALLBACK(wx_menu_popover_unmap), &data);
 
     GtkWidget* const popover = m_popover;
-    g_object_ref(popover);
+    g_object_ref(G_OBJECT(popover));
 
     gtk_popover_popup(GTK_POPOVER(m_popover));
 

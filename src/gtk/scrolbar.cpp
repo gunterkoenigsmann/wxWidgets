@@ -228,7 +228,7 @@ bool wxScrollBar::Create(wxWindow *parent, wxWindowID id,
         // CAPTURE phase deliberately. GtkRange has its own click gesture for
         // dragging the thumb, and a bubble-phase gesture that doesn't claim
         // the sequence gets the press but never the release once GtkRange
-        // claims it -- measured, see docs/gtk/probes/gtk4-gesture-semantics.c.
+        // claims it.
         // Capturing sees both without claiming, so GtkRange still drags
         // normally; the wx events are deferred to an idle callback anyway, so
         // running ahead of GtkRange here doesn't reorder them.

@@ -108,8 +108,8 @@ inline bool wxGtkGetVideoRect(GtkWidget* widget, GdkRectangle* rect)
     double dx = 0, dy = 0;
     gtk_native_get_surface_transform(native, &dx, &dy);
 
-    rect->x = int(bounds.origin.x + dx);
-    rect->y = int(bounds.origin.y + dy);
+    rect->x = int(double(bounds.origin.x) + dx);
+    rect->y = int(double(bounds.origin.y) + dy);
     rect->width = int(bounds.size.width);
     rect->height = int(bounds.size.height);
 

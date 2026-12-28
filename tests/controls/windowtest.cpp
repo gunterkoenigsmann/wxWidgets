@@ -1090,8 +1090,7 @@ CountKineticScrollControllers(GtkWidget* widget, int* kinetic, int* total)
 // finger lifts, so the window jumped at the end of every such gesture.
 //
 // Injecting a touchpad gesture needs a Wayland compositor that can fake one,
-// docs/gtk/probes/touchpad-scroll-end.cpp does that under sway; this checks
-// the controllers that would act on it.
+// so this checks the controllers that would act on it instead.
 TEST_CASE_METHOD(WindowTestCase, "Window::ScrolledWindowNoKineticGlide",
                  "[window][scroll]")
 {
@@ -1100,7 +1099,7 @@ TEST_CASE_METHOD(WindowTestCase, "Window::ScrolledWindowNoKineticGlide",
     // The control: a plain GtkScrolledWindow does glide, so the walk below
     // finds the controllers it is looking for.
     GtkWidget* const native = gtk_scrolled_window_new();
-    g_object_ref_sink(native);
+    g_object_ref_sink(G_OBJECT(native));
     CountKineticScrollControllers(native, &kinetic, &total);
     g_object_unref(native);
     REQUIRE( total > 0 );
@@ -2278,7 +2277,7 @@ TEST_CASE_METHOD(WindowTestCase, "wxWindow::SetSizeIsHonoured", "[window][size]"
     // than nothing. Honouring the size and never allocating below a widget's
     // minimum cannot both hold; wx promises the first. Removing the warning
     // means reinstating the clamp described above, which is the fault this
-    // case exists to catch. See #256.
+    // case exists to catch.
     button->SetSize(0, 0, 10, 4);
     YieldForAWhile();
 
@@ -2293,7 +2292,7 @@ TEST_CASE_METHOD(WindowTestCase, "wxWindow::SetSizeIsHonoured", "[window][size]"
 // of the window's own, and "*" was expanded to that class and its descendants
 // -- which is every node below the window, the controls it contains included.
 // A panel given a colour painted every unstyled control on it: entries stopped
-// being white, buttons stopped looking like buttons. See #243.
+// being white, buttons stopped looking like buttons.
 //
 // The check is on the screen because that is where the fault was: the wx-side
 // values were right throughout, and every geometry and value assertion in this
@@ -2347,7 +2346,7 @@ TEST_CASE_METHOD(WindowTestCase, "wxWindow::BackgroundStaysInTheWindow",
 // never took effect. wxStaticText is the control it shows on, because it is the
 // one that measures itself in SetFont(), and only the window styled last before
 // its frame was shown was affected: styling anything else afterwards rescued
-// the ones before it. See #245.
+// the ones before it.
 TEST_CASE_METHOD(WindowTestCase, "wxWindow::StyleSetWhileHiddenTakesEffect",
                  "[window][colour]")
 {
@@ -2993,7 +2992,7 @@ TEST_CASE("Window::AccessibleElements", "[window][accessibility]")
     CHECK( children[1] == GTK_ACCESSIBLE(button->GetHandle()) );
 
     // An element GTK still holds on to answers harmlessly once removed.
-    g_object_ref(first);
+    g_object_ref(G_OBJECT(first));
     wxPrivate::SetAccessibleElements(win.get(), {});
 
     children = GetAccessibleChildren(win.get());

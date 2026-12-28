@@ -108,7 +108,7 @@ public:
 #ifdef __WXGTK4__
     // GTK4 replaced menu widgets with a declarative model: this menu is a
     // GMenu describing its structure plus a GSimpleActionGroup owning the
-    // GActions its items act on. See docs/gtk/gtk4-phase-menu-design.md.
+    // GActions its items act on.
     GMenu* GTKGetMenuModel() const { return m_menuModel; }
     // Note that this returns the group without casting it to GActionGroup or
     // GActionMap: the GLib cast macros are not available in this header.

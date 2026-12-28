@@ -629,9 +629,8 @@ protected:
         m_popover = gtk_popover_new();
         // Not autohiding is what makes this a completion popup rather than a
         // menu: with autohide on, the popover takes the keyboard focus and the
-        // user cannot carry on typing. Verified in
-        // docs/gtk/probes/gtk4-entry-completion-parts.c, where the focus stays
-        // on the entry's inner GtkText across the popup.
+        // user cannot carry on typing. With it off, the focus stays on the
+        // entry's inner GtkText while the popup is open.
         gtk_popover_set_autohide(GTK_POPOVER(m_popover), FALSE);
         gtk_popover_set_has_arrow(GTK_POPOVER(m_popover), FALSE);
         gtk_popover_set_position(GTK_POPOVER(m_popover), GTK_POS_BOTTOM);

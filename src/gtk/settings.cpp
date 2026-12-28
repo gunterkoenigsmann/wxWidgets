@@ -551,9 +551,8 @@ private:
 
 // GTK4 build: back the context with a real (never shown, never realized)
 // widget hierarchy instead of a synthetic GtkWidgetPath, which no longer
-// exists. See docs/gtk/gtk4-stylecontext-design.md for the reasoning and for
-// the probe programs establishing that this actually reproduces the theme's
-// values.
+// exists. That this reproduces the theme's values was checked against the
+// GtkWidgetPath-based contexts of GTK+ 3.
 
 namespace
 {
@@ -576,8 +575,7 @@ namespace
 // theme rather than to any widget, so one answer serves every caller, and the
 // answers are kept until the theme changes.
 //
-// Three properties of GTK this rests on, each measured in
-// docs/gtk/probes/gtk4-theme-colour-probe.c:
+// Three properties of GTK this rests on, each measured with GTK 4.14.5:
 //
 //  * a widget that is never shown has its style computed once, on demand, and
 //    a provider added afterwards does not invalidate it -- so the probe
@@ -1140,8 +1138,7 @@ wxGtkStyleContext& wxGtkStyleContext::AddMenuItem()
 #ifdef __WXGTK4__
     // Likewise GtkMenuItem: GTK4 popover menus use GtkModelButton, which is
     // not public API, so a GtkButton carrying the same "modelbutton" CSS name
-    // is the closest thing that can be built from outside GTK. Approximate --
-    // see docs/gtk/gtk4-stylecontext-design.md.
+    // is the closest thing that can be built from outside GTK. Approximate.
     return AddMenu().Add(GTK_TYPE_BUTTON, "modelbutton", "modelbutton", nullptr);
 #else
     return AddMenu().Add(GTK_TYPE_MENU_ITEM, "menuitem", "menuitem", nullptr);
@@ -1337,8 +1334,8 @@ void wxGtkStyleContext::Bg(wxColour& color, int state) const
     // What remains is gtk_style_context_lookup_color(), which resolves the
     // named colours a theme defines. Adwaita and the themes derived from it
     // define the three used below, but that is a convention rather than a
-    // guarantee, so this is explicitly an approximation -- see
-    // docs/gtk/gtk4-stylecontext-design.md. Foreground colours (Fg(), below)
+    // guarantee, so this is explicitly an approximation. Foreground colours
+    // (Fg(), below)
     // are unaffected and remain exact.
     const char* name = "theme_bg_color";
 
@@ -1399,8 +1396,7 @@ void wxGtkStyleContext::Fg(wxColour& color, int state) const
 #ifdef __WXGTK4__
     // gtk_widget_get_color() answers for the widget's current state, so the
     // state goes on the widget rather than into the call. It returns exactly
-    // what the deprecated gtk_style_context_get_color() did; measured in
-    // docs/gtk/probes/gtk4-style-query-replacements.c.
+    // what the deprecated gtk_style_context_get_color() did.
     const GtkStateFlags flags = GtkStateFlags(state);
     if (flags != GTK_STATE_FLAG_NORMAL)
         gtk_widget_set_state_flags(m_current, flags, FALSE);
@@ -1971,7 +1967,7 @@ static int GetScrollbarWidth()
     // already accounted for, which is both simpler and more trustworthy than
     // reconstructing the sum by hand.
     GtkWidget* const sb = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, nullptr);
-    g_object_ref_sink(sb);
+    g_object_ref_sink(G_OBJECT(sb));
     gtk_widget_measure(sb, GTK_ORIENTATION_HORIZONTAL, -1,
                        &width, nullptr, nullptr, nullptr);
     g_object_unref(sb);

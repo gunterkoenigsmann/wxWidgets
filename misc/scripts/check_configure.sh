@@ -4,7 +4,7 @@
 # shows in every line of the result: upstream ships 2.69, and regenerating
 # with a newer one rewrites some 20000 lines that are nobody's change. Those
 # lines conflict with every other patch in flight and hide the 38 lines of
-# configure.ac that are actually ours. See #106, gate 1.
+# configure.ac that are actually ours.
 #
 # So this checks two things: that configure is what configure.ac says it
 # should be, and that it was made by the version upstream uses.

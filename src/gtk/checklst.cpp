@@ -180,7 +180,7 @@ int wxCheckListBox::GetItemHeight() const
     // is the tallest thing in one, and the row adds nothing of its own.
     int height = 0;
     GtkWidget* const check = gtk_check_button_new();
-    g_object_ref_sink(check);
+    g_object_ref_sink(G_OBJECT(check));
     gtk_widget_measure(check, GTK_ORIENTATION_VERTICAL, -1,
                        &height, nullptr, nullptr, nullptr);
     g_object_unref(check);

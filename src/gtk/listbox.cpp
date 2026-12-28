@@ -1113,7 +1113,7 @@ void wxListBox::SetString(unsigned int n, const wxString& label)
     guint storePos = 0;
     if ( g_list_store_find(m_store, entry, &storePos) )
     {
-        wxGtkObject<GObject> keepAlive(G_OBJECT(g_object_ref(entry)));
+        wxGtkObject<GObject> keepAlive(g_object_ref(G_OBJECT(entry)));
         gpointer item = entry;
         g_list_store_splice(m_store, storePos, 1, &item, 1);
     }
@@ -1209,7 +1209,7 @@ namespace
 // only with GTK_PICK_NON_TARGETABLE: the label inside a row is not targetable,
 // and with the default flags the pick stops at the list view itself and every
 // query answers "nothing here" -- which looks exactly like the mechanism not
-// working. See docs/gtk/probes/gtk4-listview-vs-listbox.c.
+// working.
 GtkListItem* wxGTKPickListItem(GtkWidget* listview, double x, double y)
 {
     GtkWidget* w = gtk_widget_pick(listview, x, y,

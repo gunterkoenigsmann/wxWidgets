@@ -77,7 +77,7 @@ public:
 #ifdef __WXGTK4__
     // GTK4 removed GtkToolbar along with the whole GtkToolItem family: a
     // toolbar is a GtkBox carrying the "toolbar" style class now, holding
-    // ordinary buttons. See docs/gtk/gtk4-status.md.
+    // ordinary buttons.
     GtkWidget* GTKGetToolbar() const { return m_toolbar; }
 
     // (Re)build the contents of a tool's button -- its image and/or its label,

@@ -271,8 +271,7 @@ void wxCursor::InitFromStock( wxStockCursor cursorId )
     // by InitFromBitmap/InitFromImage instead). Mapped each stock cursor
     // to the closest standard CSS keyword; a few have no real equivalent
     // (paint brush/spraycan/pencil, the three mouse-button cursors, and
-    // "point at scrollbar arrow") and fall back to "default" -- a known,
-    // minor fidelity gap, not runtime-verified.
+    // "point at scrollbar arrow") and fall back to "default".
     const char* name = "default";
     switch (cursorId)
     {

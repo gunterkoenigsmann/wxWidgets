@@ -131,7 +131,8 @@ bool wxButton::Create(wxWindow *parent,
     if (useLabel)
     {
         g_object_set(gtk_button_get_child(GTK_BUTTON(m_widget)),
-            "xalign", x_alignment, "yalign", y_alignment, nullptr);
+            "xalign", double(x_alignment), "yalign", double(y_alignment),
+            nullptr);
     }
 #else
     wxGCC_WARNING_SUPPRESS(deprecated-declarations)

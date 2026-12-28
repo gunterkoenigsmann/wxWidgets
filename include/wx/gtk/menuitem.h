@@ -40,7 +40,7 @@ public:
 #ifdef __WXGTK4__
     // GTK4 has no menu item widgets at all: a menu is a GMenuModel describing
     // the structure and the behaviour of each item lives in a GAction owned by
-    // the action group of the item's menu. See docs/gtk/gtk4-phase-menu-design.md.
+    // the action group of the item's menu.
     //
     // Name of this item's action, without the menu's prefix, e.g. "i42" for a
     // normal or check item and "r7" for a radio item. Empty for separators and

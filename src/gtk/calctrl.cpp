@@ -101,7 +101,7 @@ bool wxGtkCalendarCtrl::Create(wxWindow *parent,
     // replacement, so wxCAL_NO_MONTH_CHANGE cannot be honoured: the month and
     // year arrows stay usable. Setting it by name would not have worked
     // either -- g_object_set() on a property that does not exist is a runtime
-    // warning, not an error, and does nothing. See docs/gtk/gtk4-status.md.
+    // warning, not an error, and does nothing.
 #endif // !__WXGTK4__/__WXGTK4__
     if (style & wxCAL_SHOW_WEEK_NUMBERS)
         g_object_set (G_OBJECT (m_widget), "show-week-numbers", true, nullptr);

@@ -3029,8 +3029,7 @@ typedef struct _GtkCellRenderer   GtkCellRenderer;
 /*
    Stand-ins for the GTK4 and GLib types used by the menu classes: GTK4 builds
    menus from a GMenu model and GActions rather than from widgets, and its
-   accelerators are shortcuts held by a controller, see
-   docs/gtk/gtk4-phase-menu-design.md.
+   accelerators are shortcuts held by a controller.
  */
 typedef struct _GMenu                 GMenu;
 typedef struct _GActionGroup          GActionGroup;

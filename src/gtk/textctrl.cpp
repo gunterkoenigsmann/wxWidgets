@@ -243,7 +243,8 @@ static void wxGtkTextApplyTagsFromAttr(GtkWidget *text,
         // leaving the GdkRGBA-based "foreground-rgba".
         const GdkRGBA* const colFg = attr.GetTextColour().GTKGetRGBA();
         g_snprintf(buf, sizeof(buf), "WXFORECOLOR %f %f %f",
-                   colFg->red, colFg->green, colFg->blue);
+                   double(colFg->red), double(colFg->green),
+                   double(colFg->blue));
 #else
         const GdkColor *colFg = attr.GetTextColour().GetColor();
         g_snprintf(buf, sizeof(buf), "WXFORECOLOR %d %d %d",
@@ -270,7 +271,8 @@ static void wxGtkTextApplyTagsFromAttr(GtkWidget *text,
         // leaving the GdkRGBA-based "background-rgba".
         const GdkRGBA* const colBg = attr.GetBackgroundColour().GTKGetRGBA();
         g_snprintf(buf, sizeof(buf), "WXBACKCOLOR %f %f %f",
-                   colBg->red, colBg->green, colBg->blue);
+                   double(colBg->red), double(colBg->green),
+                   double(colBg->blue));
 #else
         const GdkColor *colBg = attr.GetBackgroundColour().GetColor();
         g_snprintf(buf, sizeof(buf), "WXBACKCOLOR %d %d %d",
@@ -909,9 +911,8 @@ bool wxTextCtrl::Create( wxWindow *parent,
         GTKScrolledWindowSetBorder(m_widget, style);
 
 #ifndef __WXGTK4__
-        // Enter/leave notification will need porting to
-        // GtkEventControllerMotion along with the rest of the input
-        // pipeline -- see docs/gtk/gtk4-phase3-input-model-design.md.
+        // GTK4 has no event masks: its motion controller reports enter and
+        // leave without being asked.
         gtk_widget_add_events( GTK_WIDGET(m_text), GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK );
 #endif
 
@@ -1396,7 +1397,8 @@ private:
             return false;
 
         bool hasLetter = false;
-        for ( const char* p = word; *p; p = g_utf8_next_char(p) )
+        for ( const char* p = word; *p;
+              p = g_utf8_find_next_char(p, nullptr) )
         {
             const gunichar c = g_utf8_get_char(p);
             if ( g_unichar_isalpha(c) )
@@ -1480,13 +1482,13 @@ private:
             const gunichar c = g_utf8_get_char(p);
             if ( !g_unichar_isalpha(c) )
             {
-                p = g_utf8_next_char(p);
+                p = g_utf8_find_next_char(p, nullptr);
                 continue;
             }
 
             const char* const wordStart = p;
             while ( *p && IsWordChar(g_utf8_get_char(p), extraChars) )
-                p = g_utf8_next_char(p);
+                p = g_utf8_find_next_char(p, nullptr);
 
             wxGtkString word(g_strndup(wordStart, p - wordStart));
             if ( IsMisspelled(word) )
@@ -1664,7 +1666,7 @@ private:
 
         const char* end = at;
         while ( *end && IsWordChar(g_utf8_get_char(end), extraChars) )
-            end = g_utf8_next_char(end);
+            end = g_utf8_find_next_char(end, nullptr);
 
         if ( start == end )
             return false;
@@ -2583,11 +2585,10 @@ wxTextCtrl::HitTest(const wxPoint& pt, long *pos) const
             y = int(ptInText.y);
         }
 
-#if GTK_CHECK_VERSION(4,4,0)
         // The rectangle's top is where the line starts vertically: GtkText
         // centres its one line in whatever height it is given, and Pango only
         // finds a character for a point inside that line.
-        if ( GTK_IS_TEXT(textWidget) && gtk_check_version(4,4,0) == nullptr )
+        if ( GTK_IS_TEXT(textWidget) )
         {
             graphene_rect_t strong;
             gtk_text_compute_cursor_extents(GTK_TEXT(textWidget), 0,
@@ -2596,7 +2597,6 @@ wxTextCtrl::HitTest(const wxPoint& pt, long *pos) const
             x -= int(strong.origin.x);
             y -= int(strong.origin.y);
         }
-#endif // GTK_CHECK_VERSION(4,4,0)
 
         // And scale the coordinates for Pango.
         x *= PANGO_SCALE;

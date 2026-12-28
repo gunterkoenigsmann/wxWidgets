@@ -272,7 +272,7 @@ static inline int wx_gtk_native_dialog_run(GtkNativeDialog* dialog)
 // The flags are kept as plain wx-internal bits so that the style-to-hints
 // translation in wxTopLevelWindowGTK::Create() and wxMiniFrame stays one body
 // of code across GTK versions; what changes is only how much of the result can
-// be acted on. See docs/gtk/gtk4-status.md for the resulting fidelity gaps.
+// be acted on.
 enum
 {
     GDK_DECOR_ALL       = 1 << 0,

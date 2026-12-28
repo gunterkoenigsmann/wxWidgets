@@ -56,7 +56,7 @@
 //    its vfunc. So the chain has to exist before the walk starts, and the
 //    objects are made all at once the first time anything asks for them
 //    (or soon after, see RequestChildren()).
-//    Verified on GTK 4.14.5 by docs/gtk/probes/gtk4-a11y-virtual-child.c.
+//    Verified on GTK 4.14.5.
 
 // ----------------------------------------------------------------------------
 // wx vocabulary -> GTK vocabulary
@@ -316,7 +316,7 @@ static GtkAccessible* wx_acc_child_get_accessible_parent(GtkAccessible* accessib
 
     GtkWidget* const widget = wxGTKAccImplGetWidget(child->m_impl);
 
-    return widget ? GTK_ACCESSIBLE(g_object_ref(widget)) : nullptr;
+    return widget ? GTK_ACCESSIBLE(g_object_ref(G_OBJECT(widget))) : nullptr;
 }
 
 static GtkAccessible* wx_acc_child_get_first_accessible_child(GtkAccessible*)
@@ -338,7 +338,7 @@ static GtkAccessible* wx_acc_child_get_next_accessible_sibling(GtkAccessible* ac
 
     wxGtkAccChild* const sibling = wxGTKAccImplFindChild(child->m_impl, next);
 
-    return sibling ? GTK_ACCESSIBLE(g_object_ref(sibling)) : nullptr;
+    return sibling ? GTK_ACCESSIBLE(g_object_ref(G_OBJECT(sibling))) : nullptr;
 }
 
 static gboolean wx_acc_child_get_bounds(GtkAccessible* accessible,
@@ -647,8 +647,8 @@ public:
                 // The parent and the next sibling are given in one call
                 // because giving them separately, with
                 // gtk_accessible_update_next_accessible_sibling(), drops a
-                // reference on the parent widget -- see
-                // docs/gtk/probes/gtk4-a11y-virtual-child.c. The sibling is
+                // reference on the parent widget, at least in GTK 4.14.5.
+                // The sibling is
                 // null because it is answered by a vfunc instead: siblings
                 // are made as the walk reaches them, not in advance.
                 gtk_accessible_set_accessible_parent(GTK_ACCESSIBLE(child),
@@ -1013,7 +1013,7 @@ GtkAccessible* wxGTKPizzaGetFirstAccessibleChild(GtkWidget* widget)
 
     wxGtkAccChild* const child = impl->FindChild(1);
 
-    return child ? GTK_ACCESSIBLE(g_object_ref(child)) : nullptr;
+    return child ? GTK_ACCESSIBLE(g_object_ref(G_OBJECT(child))) : nullptr;
 }
 
 } // extern "C"

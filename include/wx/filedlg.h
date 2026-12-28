@@ -276,8 +276,7 @@ wxSaveFileSelector(const wxString& what,
     // deprecated, and its replacement GtkFileDialog does not reliably open at
     // all -- it builds its window and never shows it on a machine whose portal
     // produces no dialog, with no error and no timeout, so ShowModal() does
-    // not return. Measured in
-    // docs/gtk/probes/gtk4-filedialog-portal-hang.c; wxDirDialog moved for the
+    // not return. Measured with GTK 4.14.5; wxDirDialog is generic for the
     // same reason. The generic dialog is the one every port without a native
     // version already uses, and it supports the extra control that the GTK4
     // native one had to give up.

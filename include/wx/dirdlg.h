@@ -119,7 +119,7 @@ protected:
     // GTK4's own folder chooser, GtkFileDialog, does not open at all on a
     // machine whose portal never produces a dialog: it builds its window and
     // never shows it, with no error and no timeout, so ShowModal() does not
-    // return. Measured in docs/gtk/probes/gtk4-filedialog-portal-hang.c.
+    // return. Measured with GTK 4.14.5.
     //
     // wx has a folder chooser of its own, which every port without a native
     // one already uses, so wxGTK4 uses that rather than a dialog that can

@@ -49,7 +49,7 @@ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 //
 // GtkPicture with GTK_CONTENT_FIT_SCALE_DOWN behaves the way GtkImage used to
 // -- natural size and centred, scaled down only when the frame is too big to
-// fit. docs/gtk/probes/gtk-image-natural-size.c measures all three.
+// fit.
 
 namespace
 {
@@ -58,9 +58,7 @@ GtkWidget* wxGtkAnimationWidgetNew()
 {
 #ifdef __WXGTK4__
     GtkWidget* const widget = gtk_picture_new();
-#if GTK_CHECK_VERSION(4,8,0)
     gtk_picture_set_content_fit(GTK_PICTURE(widget), GTK_CONTENT_FIT_SCALE_DOWN);
-#endif
     return widget;
 #else
     return gtk_image_new();

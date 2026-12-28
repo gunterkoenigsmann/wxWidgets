@@ -1326,12 +1326,22 @@ wxWindow* wxFindWindowAtPoint(wxWindow* win, const wxPoint& pt)
         node = node->GetPrevious();
     }
 
-    wxPoint pos = win->GetPosition();
-    wxSize sz = win->GetSize();
-    if ( !win->IsTopLevel() && win->GetParent() )
+    // Where the screen coordinates of the children don't start at the
+    // top-left corner of the screen, as under Wayland, a top level window's
+    // position given in the same coordinates can differ from the one
+    // GetPosition() returns.
+    wxPoint pos;
+    if ( wxDynamicCast(win, wxTopLevelWindow) )
     {
-        pos = win->GetParent()->ClientToScreen(pos);
+        pos = win->GetScreenPosition();
     }
+    else
+    {
+        pos = win->GetPosition();
+        if ( !win->IsTopLevel() && win->GetParent() )
+            pos = win->GetParent()->ClientToScreen(pos);
+    }
+    wxSize sz = win->GetSize();
 
     wxRect rect(pos, sz);
     if (rect.Contains(pt))

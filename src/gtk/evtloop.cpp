@@ -501,7 +501,7 @@ static void wxGTKSettleFrames()
         if ( !GDK_IS_FRAME_CLOCK(clock) )
             continue;
 
-        clocks.push_back(GDK_FRAME_CLOCK(g_object_ref(clock)));
+        clocks.push_back(GDK_FRAME_CLOCK(g_object_ref(G_OBJECT(clock))));
     }
 
     for ( size_t n = 0; n < clocks.size(); n++ )
@@ -542,8 +542,6 @@ void wxGUIEventLoop::DoYieldFor(long eventsToProcess)
     // wx events, which the base class handles below; what is lost is deferring
     // *native* ones, so e.g. YieldFor(wxEVT_CATEGORY_UI) no longer keeps user
     // input from reaching a window during the yield.
-    //
-    // See docs/gtk/gtk4-status.md for this as a recorded fidelity gap.
     while ( Pending() )
         g_main_context_iteration(nullptr, FALSE);
 

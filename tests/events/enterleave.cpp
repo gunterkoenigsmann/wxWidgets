@@ -179,4 +179,104 @@ TEST_CASE("EnterLeaveEvents", "[wxEvent][enter-leave]")
     }
 }
 
+#ifdef __WXGTK__
+
+namespace
+{
+
+// A window which notes that it is being destroyed, and counts the
+// wxEVT_LEAVE_WINDOW events it gets afterwards.
+class DestroyedPanel : public wxPanel
+{
+public:
+    explicit DestroyedPanel(wxWindow* parent)
+        : wxPanel(parent, wxID_ANY, wxPoint(0, 0), wxSize(200, 200))
+    {
+        Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent& event)
+        {
+            if ( *m_destroyed )
+                ++*m_leavesAfter;
+            event.Skip();
+        });
+    }
+
+    ~DestroyedPanel() override { *m_destroyed = true; }
+
+    bool* m_destroyed = nullptr;
+    int* m_leavesAfter = nullptr;
+};
+
+} // anonymous namespace
+
+TEST_CASE("EnterLeaveEvents::Destroyed", "[wxEvent][enter-leave]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    bool destroyed = false;
+    int leavesAfter = 0;
+    DestroyedPanel* const panel = new DestroyedPanel(wxTheApp->GetTopWindow());
+    panel->m_destroyed = &destroyed;
+    panel->m_leavesAfter = &leavesAfter;
+
+    bool entered;
+    {
+        EventCounter enter(panel, wxEVT_ENTER_WINDOW);
+        WaitForPaint waitForPaint(panel);
+        waitForPaint.YieldUntilPainted();
+
+        // Come from outside, as no enter event may be generated for a window
+        // which appears under the pointer.
+        wxUIActionSimulator sim;
+        sim.MouseMove(panel->ClientToScreen(wxPoint(250, 250)));
+        YieldForAWhile();
+        sim.MouseMove(panel->ClientToScreen(wxPoint(100, 100)));
+
+        // The control: the pointer really is over the window.
+        entered = WaitFor("pointer over the window",
+                          [&]() { return enter.GetCount() > 0; });
+    }
+
+    // The window gets no events once its destruction has begun, even though
+    // the pointer leaves it then.
+    delete panel;
+    wxYield();
+
+    REQUIRE( entered );
+    CHECK( leavesAfter == 0 );
+}
+
+TEST_CASE("EnterLeaveEvents::AfterNativeClick", "[wxEvent][enter-leave]")
+{
+    if ( !EnableUITests() )
+        return;
+
+    wxWindow* const parent = wxTheApp->GetTopWindow();
+    auto panel = make_unique<wxPanel>(parent, wxID_ANY,
+                                      wxPoint(0, 0), wxSize(200, 200));
+    auto button = make_unique<wxButton>(parent, wxID_ANY, "button",
+                                        wxPoint(250, 50));
+
+    EventCounter clicked(button.get(), wxEVT_BUTTON);
+    EventCounter enter(panel.get(), wxEVT_ENTER_WINDOW);
+    WaitForPaint waitForPaint(panel.get());
+    waitForPaint.YieldUntilPainted();
+
+    wxUIActionSimulator sim;
+    sim.MouseMove(button->GetScreenPosition() + wxPoint(5, 5));
+    YieldForAWhile();
+    sim.MouseClick();
+
+    // The control: the button, a native widget, did take the click.
+    REQUIRE( WaitFor("click", [&]() { return clicked.GetCount() > 0; }) );
+    enter.Clear();
+
+    // Straight from the button into the panel, so that GTK reports entering
+    // the panel before any motion over it.
+    sim.MouseMove(panel->GetScreenPosition() + wxPoint(100, 100));
+    CHECK( WaitFor("enter", [&]() { return enter.GetCount() > 0; }) );
+}
+
+#endif // __WXGTK__
+
 #endif // wxUSE_UIACTIONSIMULATOR

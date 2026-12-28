@@ -8,8 +8,8 @@
  * not a crash but a wrong number: if GtkNotebook's interior node structure
  * changes, wxGtkStyleContext keeps returning metrics, just the wrong ones.
  *
- * The reasoning behind each assumption is in docs/gtk/gtk4-stylecontext-design.md,
- * and the exploratory programs they came from are in docs/gtk/probes/.
+ * The reasoning behind each assumption is in the comments of the code relying
+ * on it, mostly include/wx/gtk/private/stylecontext.h and src/gtk/settings.cpp.
  *
  * Deliberately asserts STRUCTURE, not pixel values. Exact metrics and colours
  * are theme-dependent, so asserting them would make this fail whenever CI's
@@ -319,7 +319,7 @@ static void test_scratch_hierarchy_lifecycle(void)
  * rather than a guarantee, so this is SOFT: a theme legitimately need not
  * define them, and the port falls back when it doesn't. */
 /* An off-screen widget's style is computed once, on demand, and a provider
- * added afterwards does not invalidate it. That is issue #245: a wxStaticText
+ * added afterwards does not invalidate it. So a wxStaticText
  * measured by SetFont() while hidden keeps the style that measurement
  * computed, and the colour set after it never arrives. The port works around
  * it by applying the style again once the window is shown, so this is the
@@ -363,7 +363,8 @@ static void test_hidden_style_is_computed_once(void)
     const GdkRGBA wanted = { 1/255.0, 2/255.0, 3/255.0, 1.0 };
     check(gdk_rgba_equal(&before, &after),
           "an off-screen widget keeps the style it first computed",
-          "GTK now invalidates these, so the #245 workaround is dead code");
+          "GTK now invalidates these, so "
+          "wxWindowGTK::GTKReapplyStyleAfterShow() is dead code");
     check(gdk_rgba_equal(&freshColour, &wanted),
           "a widget created after a provider is styled by it",
           "the provider did not apply at all, so the check above proves "
@@ -375,8 +376,7 @@ static void test_hidden_style_is_computed_once(void)
  * gdk_display_open(). The second display is the whole safety of it: installing
  * a provider on the display the application is using invalidates the widgets
  * on it, and Bg()/Border() are called from inside GTK's layout and paint,
- * where that is a segfault rather than a slow repaint. See #173 and the commit
- * that reverted the first attempt at this.
+ * where that is a segfault rather than a slow repaint.
  *
  * So the load-bearing assumption is that a provider on one display does not
  * reach widgets on another. Nothing else in the tree checks it. */
@@ -542,9 +542,8 @@ static void test_theme_colour_names(void)
 
 /* Claiming a gesture sequence is what lets wx consume a click so a native
  * control doesn't also act on it -- and, less obviously, what determines
- * whether wx receives the *release* at all. Measured, not assumed: see
- * docs/gtk/probes/gtk4-gesture-semantics.c and the comment on
- * wx_gtk_button_pressed_callback() in src/gtk/window.cpp.
+ * whether wx receives the *release* at all. Measured, not assumed: see the
+ * comment on wx_gtk_button_pressed_callback() in src/gtk/window.cpp.
  *
  * If GTK ever changes this, wx clicks break in ways no compile check sees,
  * which is exactly what this is here to catch. */
@@ -662,7 +661,7 @@ static void test_gesture_claim_semantics(void)
  *
  * The GTK4 menu backend in src/gtk/menu.cpp is built on four behaviours of
  * GTK's own menu model machinery. None of them is a pixel or a metric, so
- * they are all hard checks. See docs/gtk/gtk4-phase-menu-design.md.
+ * they are all hard checks.
  * ------------------------------------------------------------------------ */
 
 static int g_namedActionRan = 0;
@@ -1031,8 +1030,6 @@ static const char* indicator_node_name(GtkWidget* button)
  * is exactly what the GTK3 code did through gtk_bin_get_child().  None of the
  * widgets in between are public API, so nothing but a test keeps us honest if
  * GTK rearranges them.
- *
- * See docs/gtk/probes/gtk4-combobox-tree.c for the tree this was derived from.
  */
 static void test_combo_box_internals(void)
 {
@@ -1079,7 +1076,7 @@ static void test_combo_box_internals(void)
 /* --------------------------------------------------------------------------
  * Two things about GTK4 which are not written down anywhere and which cost
  * this port real, silent misbehaviour before running the test suite exposed
- * them. See docs/gtk/probes/gtk4-css-parser.c.
+ * them.
  * -------------------------------------------------------------------------- */
 
 static int g_cssErrors;
@@ -1198,8 +1195,7 @@ static void test_layout_manager_dispatch(void)
      * ->size_allocate when one is installed, and GtkFixed -- wxPizza's base
      * class -- installs GtkFixedLayout.  Every wx child window was allocated
      * 0x0 by GtkFixedLayout, and nothing warned.  win_gtk.cpp therefore calls
-     * gtk_widget_set_layout_manager(widget, NULL) in wxPizza::New().
-     * See docs/gtk/probes/gtk4-layout-manager.c. */
+     * gtk_widget_set_layout_manager(widget, NULL) in wxPizza::New(). */
 
     f = GTK_WIDGET(g_object_new(wx_probe_fixed_type(), NULL));
     g_object_ref_sink(f);
@@ -1423,8 +1419,7 @@ static void test_focus_flags(void)
     soft(gtk_window_get_focus(GTK_WINDOW(win)) == b,
          "GTK4 moves the focus to a widget added after the focused one died",
          "if this stops happening, the spurious wxEVT_SET_FOCUS a freshly "
-         "created wxWindow can receive is gone and the note in "
-         "docs/gtk/gtk4-status.md can go with it");
+         "created wxWindow can receive is gone");
 
     gtk_window_destroy(GTK_WINDOW(win));
 }
@@ -1790,14 +1785,14 @@ static void test_indicator_nodes(void)
  * SetSelection(wxNOT_FOUND) is honoured after items have been added, and
  * tests/controls/itemcontainertest.cpp asserts exactly that.
  *
- * This was reported on #183 as impossible, on the strength of reading rather
- * than measuring, and the claim held for a while and shaped planning. It is
- * measured here so that it stays measured, and on whichever GTK the CI runs
+ * This is easy to believe impossible on the strength of reading rather than
+ * measuring. It is measured here so that it stays measured, and on whichever
+ * GTK the CI runs
  * rather than only on a developer's newer one.
  */
 static void test_dropdown_selection_semantics(void)
 {
-    printf("Item selection semantics (#183):\n");
+    printf("Item selection semantics:\n");
 
     const char* const choices[] = { "one", "two", "three", NULL };
 
@@ -1959,8 +1954,8 @@ int main(void)
     if (g_failures)
     {
         printf("\nA failure here means GTK's own behaviour changed, not that "
-               "wxWidgets code is broken.\nSee docs/gtk/gtk4-stylecontext-design.md "
-               "for what each assumption is used for.\n");
+               "wxWidgets code is broken.\nSee the failing check's comment "
+               "for what its assumption is used for.\n");
     }
     return g_failures ? 1 : 0;
 }

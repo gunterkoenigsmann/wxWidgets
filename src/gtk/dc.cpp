@@ -647,10 +647,9 @@ wxScreenDCImpl::wxScreenDCImpl(wxScreenDC* owner)
     // what this does, and wxScreenDC keeps working there for both reading the
     // screen and drawing on it.
     //
-    // Measured in docs/gtk/probes/gtk4-screen-readback.c. Without it a
-    // screenshot comes back black with no error at all, which is worse than
-    // failing: under GTK+ 3 every pixel reads its real colour, under GTK4
-    // every pixel was (0,0,0).
+    // Without it a screenshot comes back black with no error at all, which
+    // is worse than failing: under GTK+ 3 every pixel reads its real colour,
+    // under GTK4 every pixel is (0,0,0).
     //
     // Wayland has no screen to read and no desktop to draw on -- that is a
     // deliberate part of its design, not a gap in GTK -- so there the size is

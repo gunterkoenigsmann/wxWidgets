@@ -20,7 +20,7 @@ class wxGTKAccessibleImpl;
 // told it, and the application is expected to keep that cache up to date. So
 // the two ends have to be pushed together at the moments when something might
 // have changed, and NotifyEvent() -- which is exactly a report that something
-// has changed -- is where that happens. See docs/gtk/gtk4-accessibility.md.
+// has changed -- is where that happens.
 
 class WXDLLIMPEXP_CORE wxAccessible : public wxAccessibleBase
 {
