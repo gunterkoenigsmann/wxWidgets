@@ -48,12 +48,17 @@
 // implemented yet (see wxScreenDCImpl::DoGetAsBitmap()), so every read is a
 // blank bitmap -- which reads exactly like a window that draws nothing. Older
 // systems are not worth telling apart for this.
+//
+// Nor can anything under Wayland, which does not let a client see the screen
+// by design. IsRunningUnderWayland() asks the display rather than the
+// environment, which matters: WAYLAND_DISPLAY is set under WSL even when the
+// application is talking to an X server.
 inline bool wxTestCanReadScreen()
 {
 #ifdef __WXOSX__
     return false;
 #else
-    return true;
+    return !IsRunningUnderWayland();
 #endif
 }
 

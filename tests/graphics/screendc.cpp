@@ -16,10 +16,6 @@
 
 #include "wx/dcscreen.h"
 
-#ifdef __WXGTK3__
-    #include "wx/gtk/private/backend.h"
-#endif
-
 #include "testpaint.h"
 
 namespace
@@ -66,20 +62,6 @@ wxColour ReadWindowCentreFromScreen(wxWindow* win)
 // screen at its own position.
 TEST_CASE("wxScreenDC::ReadBack", "[screendc]")
 {
-    // Nothing to read on a display that does not let a client see the screen.
-    // Wayland is the case that matters: refusing this is part of its design
-    // rather than a gap in the port.
-    //
-    // Asked of the display rather than of the environment. WAYLAND_DISPLAY is
-    // set under WSL even when the application is talking to an X server, and
-    // the first version of this check believed it and skipped the whole test
-    // -- which then passed, with no assertions at all, which is worse than
-    // failing.
-#ifdef __WXGTK3__
-    if ( wxGTKImpl::IsWayland(nullptr) )
-        return;
-#endif
-
     if ( !wxTestCanReadScreen() )
     {
         WARN("Skipping: wxScreenDC cannot read the screen on this platform.");

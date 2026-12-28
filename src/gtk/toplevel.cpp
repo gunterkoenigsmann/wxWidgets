@@ -257,28 +257,46 @@ static bool HasClientDecor(GtkWidget* widget)
     if (!gtk_window_get_decorated(GTK_WINDOW(widget)))
         return false;
 
-    GdkDisplay* display = gtk_widget_get_display(widget);
-    if (wxGTKImpl::IsX11(display))
-        return false;
-
 #ifdef __WXGTK4__
-    // gdk_wayland_display_prefers_ssd() is gone under GTK4, and nothing
-    // replaces it: whether the compositor takes over the decorations is
-    // negotiated internally by the xdg-decoration protocol and not exposed.
-    // Assuming client-side decorations matches GTK4's own default and what
-    // every mainstream Wayland compositor actually does.
-    return true;
-#else
+    // GTK4 marks a window it decorates itself with one of these classes when
+    // it realizes it, and that is the only place its decision is visible.
+    if (gtk_widget_get_realized(widget))
+    {
+        return gtk_widget_has_css_class(widget, "csd") ||
+               gtk_widget_has_css_class(widget, "solid-csd");
+    }
+
+    // Before that, predict it as gtk_window_should_use_csd() will make it: a
+    // window with a title bar of its own always draws it, a Wayland window
+    // leaves the decorations to the compositor when it offers KDE's server
+    // decoration protocol (as KWin does), and X11 needs GTK_CSD=1 for them.
+    // gdk_wayland_display_prefers_ssd(), which GTK uses for the Wayland case,
+    // is private in GTK4; it also checks the mode the compositor announces,
+    // which every compositor offering the protocol sets to "server".
+    if (gtk_window_get_titlebar(GTK_WINDOW(widget)))
+        return true;
+
+#ifdef GDK_WINDOWING_WAYLAND
+    GdkDisplay* display = gtk_widget_get_display(widget);
+    if (wxGTKImpl::IsWayland(display))
+    {
+        return !gdk_wayland_display_query_registry(display,
+                    "org_kde_kwin_server_decoration_manager");
+    }
+#endif
+    return g_strcmp0(getenv("GTK_CSD"), "1") == 0;
+#else // !__WXGTK4__
     // Contrary to the annotation in the header, this function has become
     // available only in 3.22.25 and not 3.22.0.
 #if defined(GDK_WINDOWING_WAYLAND) && GTK_CHECK_VERSION(3,22,25)
+    GdkDisplay* display = gtk_widget_get_display(widget);
     if (wxGTKImpl::IsWayland(display))
     {
         if (gtk_check_version(3, 22, 25) == nullptr)
             return !gdk_wayland_display_prefers_ssd(display);
     }
 #endif
-    return true;
+    return g_strcmp0(getenv("GTK_CSD"), "1") == 0;
 #endif // __WXGTK4__/!__WXGTK4__
 }
 #else
