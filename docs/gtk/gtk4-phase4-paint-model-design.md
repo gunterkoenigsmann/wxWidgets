@@ -146,6 +146,17 @@ since it was painted. Everything else repaints it whole:
   vfuncs for them;
 - scrolling, thawing and unmapping, which move or invalidate everything.
 
+Several `RefreshRect()`s before the next frame accumulate in one damage region
+of several rectangles, and the update region keeps them apart: since
+upstream's "Minimize paint update region with GTK3" (wxWidgets 3.4 branch,
+December 2026), `GTKSendPaintEvents()` builds it from
+`cairo_copy_clip_rectangle_list()` rather than from the clip's extents, for
+GTK+ 3 and GTK4 alike. So the bounding-box coarseness described in section 3
+no longer applies to either; `Window::RefreshRectsUpdateRegion` checks that
+two opposite corners do not come back as the whole window. The clip with
+several rectangles lies on the retained image, not on GTK's recording, so
+the cairo crash in `wxGTKMarkMultiRectClip()`'s comment cannot arise from it.
+
 GTK also re-runs the snapshot of every ancestor of a widget it redraws, since
 their render nodes contain the widget's. An ancestor with nothing invalidated
 of its own therefore hands GTK back the node it made last time
