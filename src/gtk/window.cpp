@@ -9212,7 +9212,7 @@ void wxWindowGTK::GTKSendPaintEvents(const GdkRegion* region)
     //
     // GTK4 tells a widget nothing about what changed, but wxPizza::paint()
     // clips the context to what wx invalidated before calling this, so the
-    // clip extents below are the update region just as under GTK+ 3. See
+    // clip rectangles below are the update region just as under GTK+ 3. See
     // docs/gtk/gtk4-phase4-paint-model-design.md section 3.
     //
     // wxPizza::send_paint_events() has already moved the origin to the client

@@ -2059,6 +2059,68 @@ TEST_CASE_METHOD(WindowTestCase, "Window::RefreshRectUpdateRegion", "[window]")
 #endif // __WXGTK4__
 }
 
+// Two rectangles refreshed together must not come back as the box around
+// both of them: for two opposite corners, as when overlay scrollbars appear
+// or disappear, that box is the whole window, and code limiting its drawing to
+// GetUpdateRegion() or IsExposed() would then redraw everything.
+TEST_CASE_METHOD(WindowTestCase, "Window::RefreshRectsUpdateRegion",
+                 "[window]")
+{
+    wxWindow* const win = m_window;
+
+    // Mirroring the paint context for RTL must not lose the rectangles.
+    SECTION("LTR") { }
+    SECTION("RTL") { win->SetLayoutDirection(wxLayout_RightToLeft); }
+
+    win->SetSize(300, 200);
+    win->Refresh();
+
+    wxRegion updated;
+    bool middleExposed = false;
+    bool painted = false;
+    win->Bind(wxEVT_PAINT, [&](wxPaintEvent&)
+    {
+        wxPaintDC dc(win);
+        updated = win->GetUpdateRegion();
+        middleExposed = win->IsExposed(150, 100);
+        painted = true;
+    });
+
+    YieldForAWhile();
+
+#ifdef __WXGTK4__
+    // Starts the frame being kept, see Window::RefreshRectUpdateRegion.
+    painted = false;
+    win->RefreshRect(wxRect(150, 100, 10, 10));
+    REQUIRE( WaitFor("first partial repaint", [&]() { return painted; }, 500) );
+#endif // __WXGTK4__
+
+    const wxRect topLeft(10, 10, 20, 20);
+    const wxRect bottomRight(250, 150, 30, 30);
+
+    painted = false;
+    updated.Clear();
+    win->RefreshRect(topLeft);
+    win->RefreshRect(bottomRight);
+
+    REQUIRE( WaitFor("repaint", [&]() { return painted; }, 500) );
+
+    const wxRect box = updated.GetBox();
+    INFO("update region box "
+         << box.x << "," << box.y << " " << box.width << "x" << box.height);
+
+    // What was refreshed must be repainted, wherever the platform is.
+    CHECK( updated.Contains(topLeft) == wxInRegion );
+    CHECK( updated.Contains(bottomRight) == wxInRegion );
+
+#ifdef __WXGTK3__
+    // GTK passes the damage on as the paint context's clip, rectangle by
+    // rectangle, and so must wx; the middle of the window lies in neither.
+    CHECK( updated.Contains(150, 100) == wxOutRegion );
+    CHECK( !middleExposed );
+#endif // __WXGTK3__
+}
+
 #if defined(__WXGTK4__)
 
 // The other half of the bargain: a partial repaint must leave everything
