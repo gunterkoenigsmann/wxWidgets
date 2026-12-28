@@ -99,7 +99,7 @@ extern "C" {
 #ifdef __WXGTK4__
 // A GtkDrawingArea draw function rather than a signal handler: GTK4 has no
 // "draw" signal on an arbitrary widget, and the decorations are painted by a
-// drawing area sitting behind the frame's contents. See Create().
+// drawing area laid over the frame's contents. See Create().
 static void draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer data)
 {
     wxMiniFrame* const win = static_cast<wxMiniFrame*>(data);
@@ -553,12 +553,19 @@ wxMiniFrame::~wxMiniFrame()
     if (m_widget)
     {
 #ifdef __WXGTK4__
-        // The decorations are drawn by the GtkDrawingArea inside the overlay
-        // which is the window's child, see Create().
+        // The decorations take their input through the overlay's main child
+        // and are drawn by its last one, see Create().
         if ( GtkWidget* const overlay = gtk_window_get_child(GTK_WINDOW(m_widget)) )
         {
             if ( GtkWidget* const decor = gtk_overlay_get_child(GTK_OVERLAY(overlay)) )
                 GTKDisconnect(decor);
+
+            GtkWidget* const painter = gtk_widget_get_last_child(overlay);
+            if ( GTK_IS_DRAWING_AREA(painter) )
+            {
+                gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(painter),
+                                               nullptr, nullptr, nullptr);
+            }
         }
 #else
         GtkWidget* eventbox = gtk_bin_get_child(GTK_BIN(m_widget));
@@ -602,17 +609,16 @@ bool wxMiniFrame::Create( wxWindow *parent, wxWindowID id, const wxString &title
 #ifdef __WXGTK4__
     // GtkEventBox is gone, and under GTK4 no widget needs one anyway -- input
     // arrives through controllers rather than through a widget's own window.
-    // What is still needed is somewhere to *draw* the decorations, and GTK4 has
-    // no draw signal on an arbitrary widget, so a GtkDrawingArea does it.
+    // What is still needed is a widget for the clicks on the decorations, and
+    // somewhere to *draw* them; GTK4 has no draw signal on an arbitrary widget,
+    // so GtkDrawingAreas do both.
     //
-    // It is the main child of a GtkOverlay, with the frame's contents laid over
-    // it. That gets both halves right: the decorations are painted underneath,
-    // and because the contents are inset by the border and title margins, the
-    // uncovered edges are exactly where clicks should reach the drawing area.
+    // The one taking input is the main child of a GtkOverlay, with the frame's
+    // contents laid over it: because the contents are inset by the border and
+    // title margins, the uncovered edges are exactly where clicks should reach
+    // it.
     GtkWidget* const eventbox = gtk_overlay_new();
     GtkWidget* const decor = gtk_drawing_area_new();
-
-    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(decor), draw, this, nullptr);
     gtk_overlay_set_child(GTK_OVERLAY(eventbox), decor);
 
     g_object_ref(m_mainWidget);
@@ -635,6 +641,19 @@ bool wxMiniFrame::Create( wxWindow *parent, wxWindowID id, const wxString &title
     gtk_widget_set_margin_end(m_mainWidget, m_miniEdge);
     gtk_widget_set_margin_top(m_mainWidget, m_miniTitle + m_miniEdge);
     gtk_widget_set_margin_bottom(m_mainWidget, m_miniEdge);
+
+    // The one drawing them is laid over the contents, and so is snapshotted
+    // after them, which it has to be: drawing a themed widget for the frame's
+    // border moves the widget wxRendererGTK photographs into the frame's
+    // client area, inside the contents, and GTK skips the snapshot of a widget
+    // whose layout has been invalidated, as that move does, until the next
+    // frame -- which nothing else asks for. The two never overlap: the
+    // decorations stay in the margins around the contents.
+    GtkWidget* const painter = gtk_drawing_area_new();
+    gtk_widget_set_can_target(painter, FALSE);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(painter), draw, this,
+                                   nullptr);
+    gtk_overlay_add_overlay(GTK_OVERLAY(eventbox), painter);
 #else
     // Use a GtkEventBox for the title and borders. Using m_widget for this
     // almost works, except that setting the resize cursor has no effect.
@@ -761,11 +780,12 @@ void wxMiniFrame::SetTitle( const wxString &title )
     wxFrame::SetTitle( title );
 
 #ifdef __WXGTK4__
-    // Redraw the decorations, which is where the title is painted.
+    // Redraw the decorations, which is where the title is painted; they are
+    // drawn by the overlay's last child, see Create().
     if ( GtkWidget* const overlay = gtk_window_get_child(GTK_WINDOW(m_widget)) )
     {
-        if ( GtkWidget* const decor = gtk_overlay_get_child(GTK_OVERLAY(overlay)) )
-            gtk_widget_queue_draw(decor);
+        if ( GtkWidget* const painter = gtk_widget_get_last_child(overlay) )
+            gtk_widget_queue_draw(painter);
     }
 #else
     GdkWindow* window = gtk_widget_get_window(gtk_bin_get_child(GTK_BIN(m_widget)));
