@@ -1547,9 +1547,8 @@ void MyFrame::OnUpdateUI(wxUpdateUIEvent& event)
 
 void MyFrame::OnUpdateTabKindUI(wxUpdateUIEvent& event)
 {
-    // wxDynamicCast, not wxCheckCast: the pane's window is momentarily null
-    // while the pane is being floated or re-docked, and wxCheckCast asserts on
-    // null before the test below can run.
+    // The pane's window is null for a moment while the pane is being
+    // floated or re-docked.
     auto* const book =
         wxDynamicCast(m_mgr.GetPane("notebook_content").window, wxAuiNotebook);
 
@@ -1573,9 +1572,8 @@ void MyFrame::OnUpdateTabKindUI(wxUpdateUIEvent& event)
 
 void MyFrame::OnNotebookSetTabKind(wxCommandEvent& event)
 {
-    // wxDynamicCast, not wxCheckCast: the pane's window is momentarily null
-    // while the pane is being floated or re-docked, and wxCheckCast asserts on
-    // null before the test below can run.
+    // The pane's window is null for a moment while the pane is being
+    // floated or re-docked.
     auto* const book =
         wxDynamicCast(m_mgr.GetPane("notebook_content").window, wxAuiNotebook);
 
@@ -1603,9 +1601,8 @@ void MyFrame::OnNotebookNextOrPrev(wxCommandEvent& evt)
 
 void MyFrame::OnNotebookSplit(wxCommandEvent& WXUNUSED(evt))
 {
-    // wxDynamicCast, not wxCheckCast: the pane's window is momentarily null
-    // while the pane is being floated or re-docked, and wxCheckCast asserts on
-    // null before the test below can run.
+    // The pane's window is null for a moment while the pane is being
+    // floated or re-docked.
     auto* const book =
         wxDynamicCast(m_mgr.GetPane("notebook_content").window, wxAuiNotebook);
 
