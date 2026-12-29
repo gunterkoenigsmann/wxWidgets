@@ -2522,9 +2522,8 @@ void wxPizza::size_allocate_child(
         // needs one, while gtk_widget_get_width() goes on reporting whatever
         // it was given last time. pizza_snapshot() then sees a child with a
         // size and draws it, and GTK warns "Trying to snapshot ... without a
-        // current allocation" for every frame the child stays that way -- all
-        // 37 of the ones left after b7e4c4d are this, a wxAUI pane wx has
-        // sized to zero width but GTK still thinks is 3x27.
+        // current allocation" for every frame the child stays that way, as
+        // it does for a wxAUI pane wx has sized to zero width.
         //
         // Give it the size wx actually asked for. GTK then knows the child is
         // laid out, its reported size is the truth, and the guard in

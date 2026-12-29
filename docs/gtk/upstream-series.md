@@ -157,7 +157,44 @@ there are no later corrections to fold in, because each file appears once.
 
 ## What it is based on
 
-The latest cut is on `083d5055` (13 December), upstream master 140 commits
+The latest cut, of 29 December, is on `083d5055` again: upstream master has
+not moved since the previous cut. Vadim has since said that the series is to
+go to master, so this one is meant for resubmission. It is cut from the port
+after #295 plus the two cleanups that went with it, and differs from the
+previous cut in three ways.
+
+* **Upstream's 3.4 branch is mostly taken out.** The port merged 3.4 in
+  #293, and six of its commits are not on master. Five are reverted in a
+  scratch tip before cutting, so that the series applies to master and does
+  not carry fixes upstream will merge from 3.4 itself. Two of those reverts
+  conflicted, where the port wraps the code in `#ifdef __WXGTK4__`: the
+  zero-size child in `wxPizza::size_allocate_child()` and
+  `HasClientDecor()`. The GTK+ 3 half of each was set back to master's code.
+  The sixth, 249e04b5f0 (the paint update region made of the clip's
+  rectangles rather than their bounding box), stays in step 3: GTK4 takes
+  the same path, and Window::RefreshRectsUpdateRegion fails under GTK4
+  without it. When upstream merges 3.4 into master, the code is the same on
+  both sides, though git may still leave it to be resolved by hand.
+* **Step 1 is 28 commits again, but not the same ones.** The
+  wxNativeEncodingInfo constructor is gone, because upstream now initialises
+  the member in its declaration (9ca86176b7). The comment cleanups of #294
+  are folded into the commits that wrote those comments. The change to
+  `wxFindWindowAtPoint()` from #294 is a new commit.
+* **The rest is the port as of #295**: the bug hunt (#291), the second
+  review (#293, #294) and the style metric CSS (#295).
+
+On the fork, if pushed, it is `upstream-series-20261229/*`. The split loses
+nothing, and all 18 steps build under GTK+ 3 with
+`build/tools/build-upstream-series.sh`.
+
+The five fixes that were sent on their own before and are still missing
+upstream are also cut on master, one branch each, so that they can be
+reviewed without the series: the AUI capture release and the HandleOnScroll()
+position (both also in step 1), the wxQt selection rectangle (also in step 1),
+and the aui and taskbar sample fixes (also in step 16). The rest of the
+first batch is in master, as the same patch or one of upstream's own.
+
+The cut before is on `083d5055` (13 December), upstream master 140 commits
 after the `9dae5ace16` cut. It is on the fork as `upstream-series-083d5055/*`
 and was cut from the head of #290, i.e. the port merged with that base (#289)
 plus the GTK 4 implementation of upstream's private accessibility API. The
